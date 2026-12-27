@@ -1,0 +1,170 @@
+// The Linear Issues board kind (`brandon.linear-issues.board`): connects to Linear via a server-side API key,
+// lists issues, inspects git repos, and creates a git branch or worktree for a selected issue.
+// Data only: every facet imports it.
+import {
+	arr,
+	bool,
+	editor,
+	int,
+	lit,
+	method,
+	nul,
+	obj,
+	opt,
+	participant,
+	type Static,
+	str,
+	union,
+	viewer,
+} from "@earendil-works/pi-roam/v1";
+import { messages } from "./messages.ts";
+import { linearIssuesPlugin } from "./plugin.ts";
+
+/** A board's main view (`brandon.linear-issues.board`). */
+export const BoardView = linearIssuesPlugin.view("board");
+
+/** A Linear project returned to the page. */
+export const LinearProject = obj({
+	id: str(),
+	name: str(),
+	description: str(),
+	state: str(),
+	progress: int(),
+	url: str(),
+	leadName: str(),
+	teamKeys: arr(str()),
+});
+export type LinearProject = Static<typeof LinearProject>;
+
+/** A Linear issue returned to the page. */
+export const LinearIssue = obj({
+	id: str(),
+	identifier: str(),
+	title: str(),
+	description: str(),
+	url: str(),
+	stateName: str(),
+	stateType: str(),
+	priority: int(),
+	priorityLabel: str(),
+	teamKey: str(),
+	teamName: str(),
+	projectName: str(),
+	assigneeName: str(),
+	labels: arr(str()),
+});
+export type LinearIssue = Static<typeof LinearIssue>;
+
+/** Issue filter scope. */
+export const IssueScope = union([lit("assigned"), lit("all")]);
+export type IssueScope = Static<typeof IssueScope>;
+
+/** Branch creation mode: switch in-place or add a sibling git worktree. */
+export const BranchMode = union([lit("branch"), lit("worktree")]);
+export type BranchMode = Static<typeof BranchMode>;
+
+/** Result of creating or checking out a git branch for an issue. */
+export const BranchResult = obj({
+	branch: str(),
+	folder: str(),
+	created: bool(),
+	mode: BranchMode,
+	message: str(),
+});
+export type BranchResult = Static<typeof BranchResult>;
+
+/** Current git repository state for a folder. */
+export const RepoInfo = obj({
+	valid: bool(),
+	repoRoot: str(),
+	currentBranch: str(),
+	dirtyCount: int(),
+	branches: arr(str()),
+	error: str(),
+});
+export type RepoInfo = Static<typeof RepoInfo>;
+
+/** Persistent link between a Linear issue and its git branch/worktree. */
+export const IssueLink = obj({
+	issueId: str(),
+	identifier: str(),
+	title: str(),
+	url: str(),
+	projectName: str(),
+	branch: str(),
+	folder: str(),
+	mode: BranchMode,
+	linkedAt: int(),
+});
+export type IssueLink = Static<typeof IssueLink>;
+
+/** Issue metadata passed when creating a branch so the plugin links them together. */
+export const IssueLinkInput = obj({
+	issueId: str({ min: 1, max: 200 }),
+	identifier: str({ min: 1, max: 100 }),
+	title: str({ max: 500 }),
+	url: str({ max: 2000 }),
+	projectName: str({ max: 200 }),
+});
+
+/** The Linear Issues board kind. */
+export const BoardKind = linearIssuesPlugin.thing("board", {
+	version: 1,
+	make: { atLeast: editor },
+	state: {
+		configured: bool(),
+		defaultFolder: str(),
+		links: arr(IssueLink),
+	},
+	methods: {
+		/** Saves a Linear personal API key on the server (never exposed to the page). */
+		setApiKey: method(obj({ apiKey: str({ min: 1, max: 500 }) }), nul()),
+		/** Clears the saved Linear API key. */
+		clearApiKey: method(undefined, nul()),
+		/** Saves the default repository folder path used when starting work on an issue. */
+		setDefaultFolder: method(obj({ folder: str({ max: 2000 }) }), nul()),
+		/** Lists Linear projects so issues are fetched on demand per selected project. */
+		listProjects: method(undefined, arr(LinearProject)),
+		/** Fetches active Linear issues using the saved API key. */
+		listIssues: method(
+			obj({
+				scope: opt(IssueScope),
+				query: opt(str({ max: 200 })),
+				projectId: opt(str({ max: 200 })),
+			}),
+			arr(LinearIssue),
+		),
+		/** Inspects a repository folder (current branch, uncommitted changes, local branches). */
+		getRepoInfo: method(obj({ folder: str({ max: 2000 }) }), RepoInfo),
+		/** Creates (or checks out) a git branch or worktree and optionally links it to a Linear issue. */
+		createBranch: method(
+			obj({
+				folder: str({ min: 1, max: 2000 }),
+				branch: str({ min: 1, max: 200 }),
+				mode: opt(BranchMode),
+				baseBranch: opt(str({ max: 200 })),
+				issue: opt(IssueLinkInput),
+			}),
+			BranchResult,
+		),
+		/** Removes a saved link between a Linear issue and a branch. */
+		unlinkIssue: method(obj({ issueId: str({ min: 1, max: 200 }) }), nul()),
+	},
+	ticks: {
+		read: {
+			label: messages.message("tickRead"),
+			gives: ["configured", "defaultFolder", "links", "listProjects", "listIssues", "getRepoInfo"],
+			atLeast: viewer,
+		},
+		work: {
+			label: messages.message("tickWork"),
+			gives: ["read", "createBranch", "unlinkIssue"],
+			atLeast: participant,
+		},
+		configure: {
+			label: messages.message("tickConfigure"),
+			gives: ["work", "setApiKey", "clearApiKey", "setDefaultFolder"],
+			atLeast: editor,
+		},
+	},
+});

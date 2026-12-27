@@ -1,0 +1,881 @@
+// The Linear Issues board on the page: lists Linear projects first, then fetches active issues on demand
+// when a project is selected, with a live git branch/worktree launcher drawer.
+import { Button, Card, EmptyState, Heading, Input, Link, Stack, Strong, Text } from "@earendil-works/elanor-react";
+import {
+	BACKGROUND_CONTEXT,
+	defineFacet,
+	type SessionId,
+	type ThingId,
+	Translations,
+	type WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
+import {
+	AddIcon,
+	ErrorLine,
+	type ThingViewProps,
+	thingPage,
+	useAction,
+	useHeld,
+	useMessages,
+	useThings,
+	plugin as webPlugin,
+} from "@earendil-works/pi-roam/v1/web";
+import { SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import styles from "./board.module.css";
+import {
+	BoardKind,
+	BoardView,
+	type BranchMode,
+	type BranchResult,
+	type IssueLink,
+	type IssueScope,
+	type LinearIssue,
+	type LinearProject,
+	type RepoInfo,
+} from "./contract.ts";
+import { slugifyBranchName } from "./linear-api.ts";
+import { messages } from "./messages.ts";
+
+type SortMode = "priority" | "updated" | "id";
+
+type ActiveProject = { readonly id: string; readonly name: string; readonly url: string };
+
+const linearIssuesWeb = webPlugin("brandon.linear-issues");
+
+/** Side panel / tab entry inside any session's `+` menu, right beside the conversation. */
+export const LinearIssuesPaneToken = linearIssuesWeb.sidePart<undefined>("issues");
+
+const BOARD_FILTER = { kind: BoardKind } as const;
+const BOARD_READ = ["configured", "defaultFolder", "links"] as const;
+
+export default defineFacet((_host, self) => {
+	thingPage(self, BoardKind, {
+		title: messages.message("kindTitle"),
+		icon: AddIcon,
+		views: [
+			{
+				id: BoardView,
+				title: messages.message("view"),
+				area: "main",
+				component: BoardScreen,
+				read: ["configured", "defaultFolder", "links"],
+			},
+		],
+	});
+	self.contribute(SessionParts, [
+		sidePart({
+			token: LinearIssuesPaneToken,
+			title: messages.message("kindTitle"),
+			icon: AddIcon,
+			component: LinearIssuesSidePane,
+			keepMounted: true,
+		}),
+	]);
+	self.contribute(Translations, messages.translations);
+});
+
+function LinearIssuesSidePane({ session }: { readonly session: SessionId }) {
+	const boards = useThings(session, BOARD_FILTER);
+	const { t } = useMessages(messages);
+	if (boards.kind !== "ready") {
+		return (
+			<div className={styles.root}>
+				<Text>{t("loadingProjects")}</Text>
+			</div>
+		);
+	}
+	const row = boards.rows[0];
+	if (row === undefined) {
+		return (
+			<div className={styles.root}>
+				<EmptyState.Root>
+					<EmptyState.Title level={3}>{t("kindTitle")}</EmptyState.Title>
+					<EmptyState.Description>
+						Add a Linear Issues board in Global or this session (+ New → Linear Issues) to browse issues here.
+					</EmptyState.Description>
+				</EmptyState.Root>
+			</div>
+		);
+	}
+	const workspace = (row.from ?? session) as WorkspaceId;
+	return <HeldBoardPane workspace={workspace} thing={row.thing} />;
+}
+
+function HeldBoardPane({ workspace, thing }: { readonly workspace: WorkspaceId; readonly thing: ThingId }) {
+	const held = useHeld(BoardKind.contract, { workspace, thing }, BOARD_READ);
+	const { t } = useMessages(messages);
+	if (held.kind !== "ready") {
+		return (
+			<div className={styles.root}>
+				<Text>{t("loadingProjects")}</Text>
+			</div>
+		);
+	}
+	return <BoardScreen held={held.held} />;
+}
+
+function buildIssuePrompt(issue: LinearIssue, branch: string, folder: string): string {
+	const lines = [
+		`Work on Linear issue ${issue.identifier}: ${issue.title}`,
+		`URL: ${issue.url}`,
+		`Branch: ${branch}`,
+		`Folder: ${folder}`,
+	];
+	if (issue.description.trim().length > 0) {
+		lines.push("", issue.description.trim());
+	}
+	return lines.join("\n");
+}
+
+function buildGitCommand(folder: string, branch: string, mode: BranchMode, baseBranch: string): string {
+	const target = folder.trim() || "<repo-folder>";
+	const base = baseBranch.trim();
+	if (mode === "worktree") {
+		const slug = branch.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+		return `git -C "${target}" worktree add -b "${branch}" "../<repo>-${slug}"${base ? ` "${base}"` : ""}`;
+	}
+	return `git -C "${target}" checkout -b "${branch}"${base ? ` "${base}"` : ""}`;
+}
+
+function priorityClass(priority: number): string {
+	if (priority === 1) return styles.priorityUrgent ?? "";
+	if (priority === 2) return styles.priorityHigh ?? "";
+	if (priority === 3) return styles.priorityMedium ?? "";
+	if (priority === 4) return styles.priorityLow ?? "";
+	return styles.priorityNone ?? "";
+}
+
+function stateClass(stateType: string): string {
+	const kind = stateType.toLowerCase();
+	if (kind === "started") return styles.stateStarted ?? "";
+	if (kind === "completed") return styles.stateCompleted ?? "";
+	if (kind === "backlog" || kind === "triage" || kind === "planned") return styles.stateBacklog ?? "";
+	return styles.stateUnstarted ?? "";
+}
+
+function priorityRank(priority: number): number {
+	return priority === 0 ? 5 : priority;
+}
+
+function BoardScreen({
+	held,
+}: Pick<ThingViewProps<typeof BoardKind, ["configured", "defaultFolder", "links"]>, "held">) {
+	const { configured, defaultFolder, links } = held.data;
+	const read = held.can.read;
+	const work = held.can.work;
+	const configure = held.can.configure;
+	const action = useAction(held);
+	const { t } = useMessages(messages);
+
+	const [apiKeyInput, setApiKeyInput] = useState("");
+	const [showSettings, setShowSettings] = useState(false);
+
+	// Step 1: Projects
+	const [projects, setProjects] = useState<LinearProject[]>([]);
+	const [loadingProjects, setLoadingProjects] = useState(false);
+	const [projectQuery, setProjectQuery] = useState("");
+	const [activeProject, setActiveProject] = useState<ActiveProject | null>(null);
+
+	// Step 2: Issues for selected project
+	const [scope, setScope] = useState<IssueScope>("all");
+	const [sortMode, setSortMode] = useState<SortMode>("priority");
+	const [query, setQuery] = useState("");
+	const [issues, setIssues] = useState<LinearIssue[]>([]);
+	const [loadingIssues, setLoadingIssues] = useState(false);
+	const [loadError, setLoadError] = useState<string | null>(null);
+
+	// Branch launcher drawer
+	const [selected, setSelected] = useState<LinearIssue | null>(null);
+	const [branchName, setBranchName] = useState("");
+	const [folder, setFolder] = useState(defaultFolder);
+	const [baseBranch, setBaseBranch] = useState("");
+	const [mode, setMode] = useState<BranchMode>("branch");
+	const [branchResult, setBranchResult] = useState<BranchResult | null>(null);
+	const [copiedKind, setCopiedKind] = useState<"prompt" | "command" | null>(null);
+
+	const [repoInfo, setRepoInfo] = useState<RepoInfo | null>(null);
+	const [checkingRepo, setCheckingRepo] = useState(false);
+
+	useEffect(() => {
+		if (defaultFolder && folder.trim() === "") setFolder(defaultFolder);
+	}, [defaultFolder, folder]);
+
+	const loadProjects = useCallback(async () => {
+		if (!configured || read === undefined) return;
+		setLoadingProjects(true);
+		setLoadError(null);
+		try {
+			const result = await read.listProjects(BACKGROUND_CONTEXT);
+			setProjects([...result]);
+		} catch (error) {
+			setLoadError(error instanceof Error ? error.message : String(error));
+		} finally {
+			setLoadingProjects(false);
+		}
+	}, [configured, read]);
+
+	const loadProjectIssues = useCallback(
+		async (projectId: string, nextScope: IssueScope) => {
+			if (!configured || read === undefined) return;
+			setLoadingIssues(true);
+			setLoadError(null);
+			try {
+				const result = await read.listIssues({ projectId, scope: nextScope }, BACKGROUND_CONTEXT);
+				setIssues([...result]);
+			} catch (error) {
+				setLoadError(error instanceof Error ? error.message : String(error));
+			} finally {
+				setLoadingIssues(false);
+			}
+		},
+		[configured, read],
+	);
+
+	useEffect(() => {
+		if (configured) void loadProjects();
+	}, [configured, loadProjects]);
+
+	useEffect(() => {
+		if (configured && activeProject !== null) {
+			void loadProjectIssues(activeProject.id, scope);
+		}
+	}, [configured, activeProject, scope, loadProjectIssues]);
+
+	// Debounced live git repository inspection when the launcher drawer is open.
+	useEffect(() => {
+		if (selected === null || read === undefined) return;
+		const target = folder.trim();
+		if (target === "") {
+			setRepoInfo(null);
+			setCheckingRepo(false);
+			return;
+		}
+		let cancelled = false;
+		setCheckingRepo(true);
+		const timer = setTimeout(() => {
+			void read
+				.getRepoInfo({ folder: target }, BACKGROUND_CONTEXT)
+				.then((info) => {
+					if (!cancelled) {
+						setRepoInfo(info);
+						setCheckingRepo(false);
+					}
+				})
+				.catch(() => {
+					if (!cancelled) {
+						setRepoInfo(null);
+						setCheckingRepo(false);
+					}
+				});
+		}, 350);
+		return () => {
+			cancelled = true;
+			clearTimeout(timer);
+		};
+	}, [selected, folder, read]);
+
+	const visibleProjects = useMemo(() => {
+		const q = projectQuery.trim().toLowerCase();
+		if (q === "") return projects;
+		return projects.filter(
+			(project) =>
+				project.name.toLowerCase().includes(q) ||
+				project.description.toLowerCase().includes(q) ||
+				project.teamKeys.some((key) => key.toLowerCase().includes(q)),
+		);
+	}, [projects, projectQuery]);
+
+	const visibleIssues = useMemo(() => {
+		const q = query.trim().toLowerCase();
+		const filtered = issues.filter((issue) => {
+			if (q === "") return true;
+			return (
+				issue.identifier.toLowerCase().includes(q) ||
+				issue.title.toLowerCase().includes(q) ||
+				issue.teamName.toLowerCase().includes(q) ||
+				issue.labels.some((label) => label.toLowerCase().includes(q))
+			);
+		});
+		if (sortMode === "priority") {
+			return [...filtered].sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority));
+		}
+		if (sortMode === "id") {
+			return [...filtered].sort((a, b) => a.identifier.localeCompare(b.identifier, undefined, { numeric: true }));
+		}
+		return filtered;
+	}, [issues, query, sortMode]);
+
+	const openProject = (project: ActiveProject) => {
+		setActiveProject(project);
+		setIssues([]);
+		setQuery("");
+		setSelected(null);
+		setBranchResult(null);
+		setLoadError(null);
+	};
+
+	const backToProjects = () => {
+		setActiveProject(null);
+		setIssues([]);
+		setSelected(null);
+		setBranchResult(null);
+		setLoadError(null);
+	};
+
+	const linksByIssueId = useMemo(() => {
+		const map = new Map<string, IssueLink>();
+		for (const link of links) map.set(link.issueId, link);
+		return map;
+	}, [links]);
+
+	const selectIssue = (issue: LinearIssue) => {
+		const existing = linksByIssueId.get(issue.id);
+		setSelected(issue);
+		setBranchName(existing?.branch ?? slugifyBranchName(issue.identifier, issue.title));
+		setFolder(existing?.folder ?? (defaultFolder || folder));
+		setMode(existing?.mode ?? "branch");
+		setBaseBranch("");
+		setBranchResult(null);
+		setCopiedKind(null);
+	};
+
+	const handleUnlink = (issueId: string) => {
+		if (work === undefined) return;
+		void action.run(async (ctx) => {
+			await work.unlinkIssue({ issueId }, ctx);
+			setBranchResult(null);
+		});
+	};
+
+	const handleSaveKey = () => {
+		if (configure === undefined || apiKeyInput.trim() === "") return;
+		void action.run(async (ctx) => {
+			await configure.setApiKey({ apiKey: apiKeyInput.trim() }, ctx);
+			setApiKeyInput("");
+			setShowSettings(false);
+		});
+	};
+
+	const handleClearKey = () => {
+		if (configure === undefined) return;
+		void action.run(async (ctx) => {
+			await configure.clearApiKey(ctx);
+			setProjects([]);
+			setActiveProject(null);
+			setIssues([]);
+			setSelected(null);
+			setBranchResult(null);
+		});
+	};
+
+	const handleSaveFolder = () => {
+		if (configure === undefined) return;
+		void action.run(async (ctx) => {
+			await configure.setDefaultFolder({ folder: folder.trim() }, ctx);
+		});
+	};
+
+	const handleCreateBranch = () => {
+		if (work === undefined || selected === null) return;
+		setBranchResult(null);
+		void action.run(async (ctx) => {
+			const res = await work.createBranch(
+				{
+					folder: folder.trim(),
+					branch: branchName.trim(),
+					mode,
+					...(baseBranch.trim() === "" ? {} : { baseBranch: baseBranch.trim() }),
+					issue: {
+						issueId: selected.id,
+						identifier: selected.identifier,
+						title: selected.title,
+						url: selected.url,
+						projectName: selected.projectName || activeProject?.name || "",
+					},
+				},
+				ctx,
+			);
+			setBranchResult(res);
+			if (read !== undefined) {
+				const refreshed = await read.getRepoInfo({ folder: folder.trim() }, ctx);
+				setRepoInfo(refreshed);
+			}
+		});
+	};
+
+	const copyText = async (text: string, kind: "prompt" | "command") => {
+		try {
+			await navigator.clipboard.writeText(text);
+			setCopiedKind(kind);
+			setTimeout(() => setCopiedKind(null), 1800);
+		} catch {
+			setCopiedKind(null);
+		}
+	};
+
+	if (!configured) {
+		return (
+			<div className={styles.setupCard}>
+				<Heading level={2}>{t("setupTitle")}</Heading>
+				<Text>{t("setupBody")}</Text>
+				{configure !== undefined && (
+					<Stack gap="small">
+						<Input
+							type="password"
+							value={apiKeyInput}
+							placeholder={t("apiKeyPlaceholder")}
+							onChange={(event) => setApiKeyInput(event.target.value)}
+						/>
+						<Button pending={action.pending} disabled={apiKeyInput.trim() === ""} onClick={handleSaveKey}>
+							{t("saveKey")}
+						</Button>
+					</Stack>
+				)}
+				<ErrorLine text={action.error} />
+			</div>
+		);
+	}
+
+	const settingsCard = showSettings && configure !== undefined && (
+		<Card>
+			<Stack gap="small">
+				<Strong>{t("settings")}</Strong>
+				<Input
+					type="password"
+					value={apiKeyInput}
+					placeholder={t("apiKeyPlaceholder")}
+					onChange={(event) => setApiKeyInput(event.target.value)}
+				/>
+				<div className={styles.actionsRow}>
+					<Button pending={action.pending} disabled={apiKeyInput.trim() === ""} onClick={handleSaveKey}>
+						{t("saveKey")}
+					</Button>
+					<Button hierarchy="secondary" pending={action.pending} onClick={handleClearKey}>
+						{t("clearKey")}
+					</Button>
+				</div>
+			</Stack>
+		</Card>
+	);
+
+	// Step 1: Projects grid
+	if (activeProject === null) {
+		return (
+			<div className={styles.root}>
+				<div className={styles.header}>
+					<div className={styles.headerLeft}>
+						<Heading level={2}>{t("kindTitle")}</Heading>
+						<span className={styles.countBadge}>{visibleProjects.length}</span>
+					</div>
+					<div className={styles.headerActions}>
+						<Button hierarchy="secondary" pending={loadingProjects} onClick={() => void loadProjects()}>
+							{t("refresh")}
+						</Button>
+						{configure !== undefined && (
+							<Button hierarchy="tertiary" onClick={() => setShowSettings((open) => !open)}>
+								{t("settings")}
+							</Button>
+						)}
+					</div>
+				</div>
+
+				{settingsCard}
+
+				<div className={styles.searchRow}>
+					<div className={styles.searchInput}>
+						<Input
+							value={projectQuery}
+							placeholder={t("searchProjectsPlaceholder")}
+							onChange={(event) => setProjectQuery(event.target.value)}
+						/>
+					</div>
+				</div>
+
+				<ErrorLine text={loadError ?? action.error} />
+
+				{links.length > 0 && (
+					<div className={styles.list}>
+						{links.slice(0, 8).map((link) => (
+							<div key={link.issueId} className={styles.row} data-linked-issue={link.identifier}>
+								<div className={styles.rowMain}>
+									<div className={styles.rowTop}>
+										<span className={styles.identifier}>{link.identifier}</span>
+										<span className={styles.issueTitle}>{link.title}</span>
+									</div>
+									<div className={styles.rowMeta}>
+										<span className={styles.linkedBadge}>⎇ {link.branch}</span>
+										{link.projectName && <span className={styles.metaText}>{link.projectName}</span>}
+										<span className={styles.metaText}>{link.folder}</span>
+									</div>
+								</div>
+								<div className={styles.actionsRow}>
+									{link.url && (
+										<Link href={link.url} target="_blank" rel="noreferrer">
+											Linear ↗
+										</Link>
+									)}
+									{work !== undefined && (
+										<Button hierarchy="tertiary" density="compact" onClick={() => handleUnlink(link.issueId)}>
+											{t("unlink")}
+										</Button>
+									)}
+								</div>
+							</div>
+						))}
+					</div>
+				)}
+
+				{loadingProjects && projects.length === 0 ? (
+					<Text>{t("loadingProjects")}</Text>
+				) : visibleProjects.length === 0 && projectQuery.trim() !== "" ? (
+					<EmptyState.Root>
+						<EmptyState.Title level={3}>{t("emptyProjectsTitle")}</EmptyState.Title>
+						<EmptyState.Description>{t("emptyProjectsBody")}</EmptyState.Description>
+					</EmptyState.Root>
+				) : (
+					<div className={styles.projectGrid}>
+						{visibleProjects.map((project) => (
+							<button
+								key={project.id}
+								type="button"
+								className={styles.projectCard}
+								data-linear-project={project.name}
+								onClick={() => openProject({ id: project.id, name: project.name, url: project.url })}
+							>
+								<div className={styles.projectCardTop}>
+									<span className={styles.projectCardName}>{project.name}</span>
+									<span className={`${styles.statePill} ${stateClass(project.state)}`}>{project.state}</span>
+								</div>
+								<span className={styles.projectCardDesc}>{project.description || " "}</span>
+								<div className={styles.progressTrack}>
+									<div className={styles.progressFill} style={{ width: `${project.progress}%` }} />
+								</div>
+								<div className={styles.projectCardMeta}>
+									<span>
+										{[project.teamKeys.join(", "), project.leadName].filter(Boolean).join(" · ") || " "}
+									</span>
+									<span>{project.progress}%</span>
+								</div>
+							</button>
+						))}
+
+						{projectQuery.trim() === "" && (
+							<button
+								type="button"
+								className={styles.projectCard}
+								data-linear-project={t("noProjectIssues")}
+								onClick={() => openProject({ id: "__none__", name: t("noProjectIssues"), url: "" })}
+							>
+								<div className={styles.projectCardTop}>
+									<span className={styles.projectCardName}>{t("noProjectIssues")}</span>
+								</div>
+								<span className={styles.projectCardDesc}>{t("noProjectBody")}</span>
+							</button>
+						)}
+					</div>
+				)}
+			</div>
+		);
+	}
+
+	// Step 2: Issues for selected project
+	return (
+		<div className={styles.root}>
+			<div className={styles.header}>
+				<div className={styles.headerLeft}>
+					<Button hierarchy="tertiary" density="compact" onClick={backToProjects}>
+						{t("backToProjects")}
+					</Button>
+					<Heading level={2}>{activeProject.name}</Heading>
+					<span className={styles.countBadge}>{visibleIssues.length}</span>
+				</div>
+				<div className={styles.headerActions}>
+					{activeProject.url && (
+						<Link href={activeProject.url} target="_blank" rel="noreferrer">
+							{t("openInLinear")}
+						</Link>
+					)}
+					<Button
+						hierarchy="secondary"
+						pending={loadingIssues}
+						onClick={() => void loadProjectIssues(activeProject.id, scope)}
+					>
+						{t("refresh")}
+					</Button>
+					{configure !== undefined && (
+						<Button hierarchy="tertiary" onClick={() => setShowSettings((open) => !open)}>
+							{t("settings")}
+						</Button>
+					)}
+				</div>
+			</div>
+
+			{settingsCard}
+
+			<div className={styles.toolbar}>
+				<div className={styles.searchRow}>
+					<div className={styles.searchInput}>
+						<Input
+							value={query}
+							placeholder={t("searchPlaceholder")}
+							onChange={(event) => setQuery(event.target.value)}
+						/>
+					</div>
+					<Button
+						hierarchy={scope === "all" ? "primary" : "secondary"}
+						density="compact"
+						onClick={() => setScope("all")}
+					>
+						{t("scopeAll")}
+					</Button>
+					<Button
+						hierarchy={scope === "assigned" ? "primary" : "secondary"}
+						density="compact"
+						onClick={() => setScope("assigned")}
+					>
+						{t("scopeAssigned")}
+					</Button>
+				</div>
+
+				<div className={styles.filterRow}>
+					<div className={styles.pills}>
+						<button
+							type="button"
+							className={`${styles.pill} ${sortMode === "priority" ? styles.pillActive : ""}`}
+							onClick={() => setSortMode("priority")}
+						>
+							{t("sortPriority")}
+						</button>
+						<button
+							type="button"
+							className={`${styles.pill} ${sortMode === "updated" ? styles.pillActive : ""}`}
+							onClick={() => setSortMode("updated")}
+						>
+							{t("sortUpdated")}
+						</button>
+						<button
+							type="button"
+							className={`${styles.pill} ${sortMode === "id" ? styles.pillActive : ""}`}
+							onClick={() => setSortMode("id")}
+						>
+							{t("sortId")}
+						</button>
+					</div>
+				</div>
+			</div>
+
+			<ErrorLine text={loadError ?? action.error} />
+
+			{selected !== null && (
+				<div className={styles.drawer}>
+					<div className={styles.drawerHeader}>
+						<Stack gap="xxSmall">
+							<div className={styles.drawerTitleRow}>
+								<span className={`${styles.priorityDot} ${priorityClass(selected.priority)}`} />
+								<span className={styles.identifier}>{selected.identifier}</span>
+								<span className={`${styles.statePill} ${stateClass(selected.stateType)}`}>
+									{selected.stateName}
+								</span>
+								{selected.teamKey && <span className={styles.metaText}>{selected.teamKey}</span>}
+								{selected.assigneeName && <span className={styles.metaText}>· {selected.assigneeName}</span>}
+							</div>
+							<Heading level={3}>{selected.title}</Heading>
+						</Stack>
+						<div className={styles.actionsRow}>
+							<Link href={selected.url} target="_blank" rel="noreferrer">
+								{t("openInLinear")}
+							</Link>
+							<Button hierarchy="tertiary" density="compact" onClick={() => setSelected(null)}>
+								{t("cancel")}
+							</Button>
+						</div>
+					</div>
+
+					{linksByIssueId.get(selected.id) !== undefined && (
+						<div className={styles.linkedCard}>
+							<span>
+								{t("linkedTo")}{" "}
+								<span className={styles.branchCode}>⎇ {linksByIssueId.get(selected.id)?.branch}</span> ·{" "}
+								<span className={styles.metaText}>{linksByIssueId.get(selected.id)?.folder}</span>
+							</span>
+							{work !== undefined && (
+								<Button hierarchy="tertiary" density="compact" onClick={() => handleUnlink(selected.id)}>
+									{t("unlink")}
+								</Button>
+							)}
+						</div>
+					)}
+
+					{selected.description.trim().length > 0 && (
+						<p className={styles.description}>{selected.description.trim()}</p>
+					)}
+
+					<div className={styles.formGrid}>
+						<div className={styles.field}>
+							<span className={styles.fieldLabel}>{t("branchName")}</span>
+							<Input value={branchName} onChange={(event) => setBranchName(event.target.value)} />
+						</div>
+						<div className={styles.field}>
+							<span className={styles.fieldLabel}>{t("baseBranch")}</span>
+							<Input
+								value={baseBranch}
+								placeholder={t("baseBranchPlaceholder")}
+								onChange={(event) => setBaseBranch(event.target.value)}
+							/>
+						</div>
+						<div className={styles.fieldWide}>
+							<span className={styles.fieldLabel}>{t("repoFolder")}</span>
+							<div className={styles.inlineInputRow}>
+								<Input
+									value={folder}
+									placeholder={t("repoFolderPlaceholder")}
+									onChange={(event) => setFolder(event.target.value)}
+								/>
+								{configure !== undefined && (
+									<Button hierarchy="secondary" pending={action.pending} onClick={handleSaveFolder}>
+										{t("saveFolder")}
+									</Button>
+								)}
+							</div>
+						</div>
+					</div>
+
+					{folder.trim() !== "" && (checkingRepo || repoInfo !== null) && (
+						<div className={styles.repoStatus}>
+							{checkingRepo ? (
+								<span className={styles.metaText}>{t("checkingRepo")}</span>
+							) : repoInfo?.valid ? (
+								<>
+									<span className={styles.branchCode}>{repoInfo.currentBranch}</span>
+									{repoInfo.dirtyCount === 0 ? (
+										<span className={styles.repoStatusOk}>{t("cleanRepo")}</span>
+									) : (
+										<span className={styles.repoStatusWarn}>
+											{repoInfo.dirtyCount} uncommitted {repoInfo.dirtyCount === 1 ? "change" : "changes"}
+											{mode === "branch" ? ` — ${t("dirtyHint")}` : ""}
+										</span>
+									)}
+								</>
+							) : repoInfo?.error ? (
+								<span className={styles.repoStatusError}>{repoInfo.error}</span>
+							) : null}
+						</div>
+					)}
+
+					<div className={styles.pills}>
+						<button
+							type="button"
+							className={`${styles.pill} ${mode === "branch" ? styles.pillActive : ""}`}
+							onClick={() => setMode("branch")}
+						>
+							{t("modeBranch")}
+						</button>
+						<button
+							type="button"
+							className={`${styles.pill} ${mode === "worktree" ? styles.pillActive : ""}`}
+							onClick={() => setMode("worktree")}
+						>
+							{t("modeWorktree")}
+						</button>
+					</div>
+
+					<div className={styles.actionsRow}>
+						{work !== undefined && (
+							<Button
+								hierarchy="primary"
+								pending={action.pending}
+								disabled={folder.trim() === "" || branchName.trim() === ""}
+								onClick={handleCreateBranch}
+							>
+								{mode === "worktree" ? t("createWorktree") : t("createBranch")}
+							</Button>
+						)}
+						<Button
+							hierarchy="secondary"
+							onClick={() =>
+								void copyText(
+									buildIssuePrompt(
+										selected,
+										branchResult?.branch ?? branchName,
+										branchResult?.folder ?? folder,
+									),
+									"prompt",
+								)
+							}
+						>
+							{copiedKind === "prompt" ? t("copied") : t("copyPrompt")}
+						</Button>
+						<Button
+							hierarchy="tertiary"
+							onClick={() => void copyText(buildGitCommand(folder, branchName, mode, baseBranch), "command")}
+						>
+							{copiedKind === "command" ? t("copied") : t("copyCommand")}
+						</Button>
+					</div>
+
+					{branchResult !== null && (
+						<div className={styles.resultBanner} data-branch-result={branchResult.branch}>
+							{branchResult.message}
+						</div>
+					)}
+				</div>
+			)}
+
+			{loadingIssues && issues.length === 0 ? (
+				<Text>{t("loadingIssues")}</Text>
+			) : visibleIssues.length === 0 ? (
+				<EmptyState.Root>
+					<EmptyState.Title level={3}>{t("emptyTitle")}</EmptyState.Title>
+					<EmptyState.Description>{t("emptyBody")}</EmptyState.Description>
+				</EmptyState.Root>
+			) : (
+				<div className={styles.list}>
+					{visibleIssues.map((issue) => {
+						const isSelected = selected?.id === issue.id;
+						const linked = linksByIssueId.get(issue.id);
+						return (
+							<div
+								key={issue.id}
+								data-linear-issue={issue.identifier}
+								className={`${styles.row} ${isSelected ? styles.rowSelected : ""}`}
+							>
+								<button type="button" className={styles.rowMain} onClick={() => selectIssue(issue)}>
+									<div className={styles.rowTop}>
+										<span
+											className={`${styles.priorityDot} ${priorityClass(issue.priority)}`}
+											title={issue.priorityLabel}
+										/>
+										<span className={styles.identifier}>{issue.identifier}</span>
+										<span className={styles.issueTitle}>{issue.title}</span>
+									</div>
+									<div className={styles.rowMeta}>
+										<span className={`${styles.statePill} ${stateClass(issue.stateType)}`}>
+											{issue.stateName}
+										</span>
+										{linked !== undefined && <span className={styles.linkedBadge}>⎇ {linked.branch}</span>}
+										{issue.labels.slice(0, 3).map((label) => (
+											<span key={label} className={styles.labelChip}>
+												{label}
+											</span>
+										))}
+										<span className={styles.metaText}>
+											{[issue.teamKey, issue.assigneeName].filter(Boolean).join(" · ")}
+										</span>
+									</div>
+								</button>
+								<Button
+									hierarchy={isSelected ? "primary" : "secondary"}
+									density="compact"
+									onClick={() => selectIssue(issue)}
+								>
+									{t("startWork")}
+								</Button>
+							</div>
+						);
+					})}
+				</div>
+			)}
+		</div>
+	);
+}
