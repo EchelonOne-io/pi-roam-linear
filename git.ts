@@ -1,10 +1,10 @@
 // Safe git repo inspection, branch creation, and worktree management on the server machine.
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import type { BranchMode, BranchResult, RepoInfo } from "./contract.ts";
+import type { BranchMode, BranchResult, DirectoryListing, FolderEntry, RepoInfo } from "./contract.ts";
 import { isSafeBranchName } from "./linear-api.ts";
 
 const execFileAsync = promisify(execFile);
@@ -33,6 +33,85 @@ async function refExists(repoRoot: string, ref: string): Promise<boolean> {
 	} catch {
 		return false;
 	}
+}
+
+const IGNORED_DIRS = new Set(["node_modules", "Library", "Applications", ".Trash", "dist", "build", "target"]);
+
+function isGitDirectory(dirPath: string): boolean {
+	return existsSync(path.join(dirPath, ".git"));
+}
+
+function getQuickRoots(): Array<{ label: string; path: string }> {
+	const home = homedir();
+	const candidates = [
+		{ label: "~", path: home },
+		{ label: "~/code", path: path.join(home, "code") },
+		{ label: "~/Developer", path: path.join(home, "Developer") },
+		{ label: "~/workspace", path: path.join(home, "workspace") },
+		{ label: "~/plugins", path: path.join(home, "plugins") },
+		{ label: "~/src", path: path.join(home, "src") },
+	];
+	return candidates.filter((entry) => existsSync(entry.path));
+}
+
+/** Lists subfolders of the given path for the inline repository browser, flagging git repos first. */
+export function listDirectoryFolders(inputPath?: string): DirectoryListing {
+	const raw = (inputPath ?? "").trim();
+	const target = path.resolve(raw === "" ? homedir() : expandHomePath(raw));
+	if (!existsSync(target)) {
+		return {
+			currentPath: target,
+			parentPath: path.dirname(target),
+			isGitRepo: false,
+			entries: [],
+			quickRoots: getQuickRoots(),
+			error: `Folder not found: ${target}`,
+		};
+	}
+
+	let entries: FolderEntry[] = [];
+	try {
+		const dirents = readdirSync(target, { withFileTypes: true });
+		entries = dirents
+			.filter((entry) => {
+				if (!entry.isDirectory()) return false;
+				if (entry.name.startsWith(".")) return false;
+				if (IGNORED_DIRS.has(entry.name)) return false;
+				return true;
+			})
+			.map((entry): FolderEntry => {
+				const fullPath = path.join(target, entry.name);
+				return {
+					name: entry.name,
+					path: fullPath,
+					isGitRepo: isGitDirectory(fullPath),
+				};
+			})
+			.sort((a, b) => {
+				if (a.isGitRepo !== b.isGitRepo) return a.isGitRepo ? -1 : 1;
+				return a.name.localeCompare(b.name);
+			})
+			.slice(0, 200);
+	} catch (error) {
+		return {
+			currentPath: target,
+			parentPath: path.dirname(target),
+			isGitRepo: isGitDirectory(target),
+			entries: [],
+			quickRoots: getQuickRoots(),
+			error: error instanceof Error ? error.message : String(error),
+		};
+	}
+
+	const parent = path.dirname(target);
+	return {
+		currentPath: target,
+		parentPath: parent === target ? "" : parent,
+		isGitRepo: isGitDirectory(target),
+		entries,
+		quickRoots: getQuickRoots(),
+		error: "",
+	};
 }
 
 /** Inspects a repository folder: current branch, uncommitted change count, and local branches. */

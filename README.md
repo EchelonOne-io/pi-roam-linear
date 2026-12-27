@@ -2,13 +2,20 @@
 
 A Pi Roam plugin (`brandon.linear-issues`) that lets you browse your Linear projects and issues directly inside Pi Roam, create a git branch or worktree for any issue, and keep issues persistently linked to their branches.
 
+## Preview
+
+![Projects overview and active linked branches](docs/images/projects-overview.svg)
+
+![Issue branch drawer with rendered Markdown and git status](docs/images/issue-branch-drawer.svg)
+
 ## Features
 
 - **Project-first browsing:** Loads your Linear projects in a searchable grid showing state, progress percentage, team keys, and lead — plus a **No project** card for unassigned issues.
 - **On-demand paginated issue loading:** Selecting a project fetches its active issues (paginated in batches of 100, up to 500) with **All active / Assigned to me** filtering, instant search (ID, title, team, labels), and sorting (**Priority**, **Updated**, **ID**).
-- **Rich issue view:** Priority indicator dots, monospace issue IDs, color-coded state pills, label chips, and an issue description preview inside the launch drawer.
+- **Rich issue view:** Priority indicator dots, monospace issue IDs, color-coded state pills, label chips, and rendered **Markdown** issue descriptions inside the launch drawer (headings, bold/italic, inline code, code blocks, links, blockquotes, lists, and task checkboxes).
 - **Git branch & worktree creation:**
   - Auto-generates a safe branch name from the issue ID and title (e.g. `eng-123-fix-login-timeout`).
+  - Inline **Browse…** repository folder browser with quick-jump pills, instant filtering, `git` repo badges, and a **Default code folder** setting in **Settings**.
   - Supports **New branch** (`git checkout -b`) and **Git worktree** (`git worktree add`).
   - Optionally specify a **base branch**.
   - **Live repo inspection:** Shows the current branch and uncommitted change count, and suggests using a worktree when the working tree is dirty.

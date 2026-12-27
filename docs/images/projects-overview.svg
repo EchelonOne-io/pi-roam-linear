@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="520" viewBox="0 0 960 520" role="img" aria-label="Linear Issues for Pi Roam — Projects overview and linked branches">
+  <defs>
+    <style>
+      .bg { fill: #0f1117; }
+      .panel { fill: #161922; stroke: #262b38; stroke-width: 1; }
+      .card { fill: #191d27; stroke: #282e3d; stroke-width: 1; }
+      .card-hover { fill: #1c2130; stroke: #5e6ad2; stroke-width: 1.25; }
+      .btn { fill: #1f2432; stroke: #2f3649; stroke-width: 1; }
+      .badge-muted { fill: #242938; }
+      .badge-green { fill: #132a1d; stroke: #1f5c37; stroke-width: 1; }
+      .badge-amber { fill: #2c2212; }
+      .badge-slate { fill: #232836; }
+      .track { fill: #252a38; }
+      .fill { fill: #5e6ad2; }
+      .title { fill: #f1f5f9; font: 700 20px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .h3 { fill: #e2e8f0; font: 600 14px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .text { fill: #cbd5e1; font: 500 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .muted { fill: #8b95a7; font: 400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .mono { fill: #94a3b8; font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .green-text { fill: #4ade80; font: 600 11px ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .amber-text { fill: #fbbf24; font: 600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .pill-text { fill: #cbd5e1; font: 600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    </style>
+  </defs>
+
+  <rect width="960" height="520" rx="16" class="bg"/>
+  <rect x="24" y="20" width="912" height="480" rx="12" class="panel"/>
+
+  <!-- Header -->
+  <text x="52" y="64" class="title">Linear Issues</text>
+  <rect x="190" y="46" width="28" height="22" rx="11" class="badge-muted"/>
+  <text x="204" y="61" text-anchor="middle" class="pill-text">5</text>
+
+  <rect x="752" y="42" width="76" height="30" rx="8" class="btn"/>
+  <text x="790" y="61" text-anchor="middle" class="text">Refresh</text>
+  <rect x="836" y="42" width="72" height="30" rx="8" class="btn"/>
+  <text x="872" y="61" text-anchor="middle" class="muted">Settings</text>
+
+  <!-- Search bar -->
+  <rect x="52" y="88" width="856" height="36" rx="8" fill="#11141c" stroke="#282e3d"/>
+  <text x="68" y="111" class="muted">Search projects...</text>
+
+  <!-- Active linked branches strip -->
+  <rect x="52" y="140" width="856" height="62" rx="10" class="card"/>
+  <text x="70" y="165" class="mono">ENG-142</text>
+  <text x="140" y="165" class="text">Fix OAuth token refresh race in worker</text>
+  <rect x="70" y="175" width="206" height="20" rx="10" class="badge-green"/>
+  <text x="82" y="189" class="green-text">⎇ eng-142-fix-oauth-refresh</text>
+  <text x="290" y="189" class="muted">Core Platform · ~/code/pi-roam-app</text>
+  <text x="795" y="176" fill="#7c87e8" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="500">Linear ↗</text>
+  <text x="858" y="176" class="muted">Unlink</text>
+
+  <!-- Project Grid Row 1 -->
+  <rect x="52" y="220" width="274" height="122" rx="12" class="card-hover"/>
+  <text x="68" y="246" class="h3">Core Platform</text>
+  <rect x="242" y="232" width="66" height="20" rx="10" class="badge-amber"/>
+  <text x="275" y="246" text-anchor="middle" class="amber-text">started</text>
+  <text x="68" y="272" class="muted">Auth, sync reliability, and API</text>
+  <text x="68" y="288" class="muted">performance across services.</text>
+  <rect x="68" y="302" width="242" height="6" rx="3" class="track"/>
+  <rect x="68" y="302" width="164" height="6" rx="3" class="fill"/>
+  <text x="68" y="328" class="muted">ENG, API · Brandon</text>
+  <text x="310" y="328" text-anchor="end" class="muted">68%</text>
+
+  <rect x="343" y="220" width="274" height="122" rx="12" class="card"/>
+  <text x="359" y="246" class="h3">Mobile App v2</text>
+  <rect x="533" y="232" width="66" height="20" rx="10" class="badge-amber"/>
+  <text x="566" y="246" text-anchor="middle" class="amber-text">started</text>
+  <text x="359" y="272" class="muted">Offline queue, push notifications,</text>
+  <text x="359" y="288" class="muted">and faster cold start.</text>
+  <rect x="359" y="302" width="242" height="6" rx="3" class="track"/>
+  <rect x="359" y="302" width="102" height="6" rx="3" class="fill"/>
+  <text x="359" y="328" class="muted">MOB · Alex</text>
+  <text x="601" y="328" text-anchor="end" class="muted">42%</text>
+
+  <rect x="634" y="220" width="274" height="122" rx="12" class="card"/>
+  <text x="650" y="246" class="h3">Developer DX</text>
+  <rect x="824" y="232" width="66" height="20" rx="10" class="badge-slate"/>
+  <text x="857" y="246" text-anchor="middle" class="pill-text">planned</text>
+  <text x="650" y="272" class="muted">CLI ergonomics, local testing, and</text>
+  <text x="650" y="288" class="muted">plugin scaffolding templates.</text>
+  <rect x="650" y="302" width="242" height="6" rx="3" class="track"/>
+  <rect x="650" y="302" width="38" height="6" rx="3" class="fill"/>
+  <text x="650" y="328" class="muted">DX · Sarah</text>
+  <text x="892" y="328" text-anchor="end" class="muted">16%</text>
+
+  <!-- Project Grid Row 2 -->
+  <rect x="52" y="356" width="274" height="118" rx="12" class="card"/>
+  <text x="68" y="382" class="h3">Billing &amp; Usage</text>
+  <rect x="242" y="368" width="66" height="20" rx="10" class="badge-green"/>
+  <text x="275" y="382" text-anchor="middle" class="green-text">active</text>
+  <text x="68" y="408" class="muted">Seat-based invoices, webhooks,</text>
+  <text x="68" y="424" class="muted">and usage metering.</text>
+  <rect x="68" y="438" width="242" height="6" rx="3" class="track"/>
+  <rect x="68" y="438" width="204" height="6" rx="3" class="fill"/>
+  <text x="68" y="462" class="muted">BIL · Jordan</text>
+  <text x="310" y="462" text-anchor="end" class="muted">84%</text>
+
+  <rect x="343" y="356" width="274" height="118" rx="12" class="card"/>
+  <text x="359" y="382" class="h3">Search Indexing</text>
+  <rect x="533" y="368" width="66" height="20" rx="10" class="badge-slate"/>
+  <text x="566" y="382" text-anchor="middle" class="pill-text">backlog</text>
+  <text x="359" y="408" class="muted">Incremental transcript indexing</text>
+  <text x="359" y="424" class="muted">and fast fuzzy filters.</text>
+  <rect x="359" y="438" width="242" height="6" rx="3" class="track"/>
+  <rect x="359" y="438" width="12" height="6" rx="3" class="fill"/>
+  <text x="359" y="462" class="muted">ENG · Brandon</text>
+  <text x="601" y="462" text-anchor="end" class="muted">5%</text>
+
+  <rect x="634" y="356" width="274" height="118" rx="12" class="card" stroke-dasharray="4 4"/>
+  <text x="650" y="382" class="h3">No project</text>
+  <text x="650" y="408" class="muted">Issues not assigned to a</text>
+  <text x="650" y="424" class="muted">Linear project.</text>
+</svg>

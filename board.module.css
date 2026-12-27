@@ -440,14 +440,90 @@
 .description {
 	margin: 0;
 	font-size: 13px;
-	line-height: 1.45;
-	opacity: 0.82;
-	white-space: pre-wrap;
-	max-height: 110px;
+	line-height: 1.5;
+	opacity: 0.88;
+	max-height: 220px;
 	overflow: auto;
-	padding: 8px 10px;
+	padding: 10px 12px;
 	border-radius: 8px;
 	background: color-mix(in srgb, currentColor 4%, transparent);
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.mdParagraph {
+	margin: 0;
+}
+
+.mdHeadingLarge {
+	font-size: 14px;
+	font-weight: 700;
+	margin-top: 2px;
+}
+
+.mdHeading {
+	font-size: 13px;
+	font-weight: 600;
+	margin-top: 2px;
+}
+
+.mdList {
+	margin: 0;
+	padding-left: 18px;
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+}
+
+.mdTaskItem {
+	list-style: none;
+	margin-left: -18px;
+	display: flex;
+	align-items: flex-start;
+	gap: 6px;
+}
+
+.mdCheckbox {
+	flex-shrink: 0;
+	opacity: 0.75;
+}
+
+.mdInlineCode {
+	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+	font-size: 12px;
+	padding: 1px 5px;
+	border-radius: 4px;
+	background: color-mix(in srgb, currentColor 9%, transparent);
+}
+
+.mdCodeBlock {
+	margin: 0;
+	padding: 8px 10px;
+	border-radius: 6px;
+	background: color-mix(in srgb, currentColor 7%, transparent);
+	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+	font-size: 12px;
+	overflow-x: auto;
+}
+
+.mdQuote {
+	margin: 0;
+	padding-left: 10px;
+	border-left: 2px solid color-mix(in srgb, currentColor 24%, transparent);
+	opacity: 0.8;
+}
+
+.mdLink {
+	color: #5e6ad2;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+.mdHr {
+	border: none;
+	border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+	margin: 4px 0;
 }
 
 .formGrid {
@@ -483,6 +559,96 @@
 
 .inlineInputRow > :first-child {
 	flex: 1;
+}
+
+.browser {
+	border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+	border-radius: 10px;
+	background: color-mix(in srgb, currentColor 3%, transparent);
+	padding: 10px;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.browserBar {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.browserPath {
+	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+	font-size: 11px;
+	opacity: 0.78;
+	flex: 1;
+	min-width: 120px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.browserList {
+	display: flex;
+	flex-direction: column;
+	max-height: 220px;
+	overflow-y: auto;
+	border: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+	border-radius: 8px;
+	background: color-mix(in srgb, currentColor 2%, transparent);
+}
+
+.browserRow {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 6px 10px;
+	border-bottom: 1px solid color-mix(in srgb, currentColor 6%, transparent);
+}
+
+.browserRow:last-child {
+	border-bottom: none;
+}
+
+.browserRow:hover {
+	background: color-mix(in srgb, currentColor 5%, transparent);
+}
+
+.browserNameBtn {
+	appearance: none;
+	border: none;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	font-size: 13px;
+	text-align: left;
+	padding: 2px 0;
+	cursor: pointer;
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	flex: 1;
+	min-width: 0;
+}
+
+.browserName {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.gitBadge {
+	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+	font-size: 10px;
+	font-weight: 700;
+	padding: 1px 6px;
+	border-radius: 999px;
+	color: #16a34a;
+	background: color-mix(in srgb, #22c55e 14%, transparent);
+	border: 1px solid color-mix(in srgb, #22c55e 30%, transparent);
+	flex-shrink: 0;
 }
 
 .repoStatus {

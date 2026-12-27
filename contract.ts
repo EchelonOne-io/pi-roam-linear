@@ -73,6 +73,31 @@ export const BranchResult = obj({
 });
 export type BranchResult = Static<typeof BranchResult>;
 
+/** A folder entry shown in the inline repository browser. */
+export const FolderEntry = obj({
+	name: str(),
+	path: str(),
+	isGitRepo: bool(),
+});
+export type FolderEntry = Static<typeof FolderEntry>;
+
+/** A quick-jump root directory for the repository browser. */
+export const QuickRoot = obj({
+	label: str(),
+	path: str(),
+});
+
+/** Directory listing returned by the inline repository browser. */
+export const DirectoryListing = obj({
+	currentPath: str(),
+	parentPath: str(),
+	isGitRepo: bool(),
+	entries: arr(FolderEntry),
+	quickRoots: arr(QuickRoot),
+	error: str(),
+});
+export type DirectoryListing = Static<typeof DirectoryListing>;
+
 /** Current git repository state for a folder. */
 export const RepoInfo = obj({
 	valid: bool(),
@@ -134,6 +159,8 @@ export const BoardKind = linearIssuesPlugin.thing("board", {
 			}),
 			arr(LinearIssue),
 		),
+		/** Lists subfolders of a directory so people can browse and pick a git repository. */
+		listFolders: method(obj({ path: opt(str({ max: 2000 })) }), DirectoryListing),
 		/** Inspects a repository folder (current branch, uncommitted changes, local branches). */
 		getRepoInfo: method(obj({ folder: str({ max: 2000 }) }), RepoInfo),
 		/** Creates (or checks out) a git branch or worktree and optionally links it to a Linear issue. */
@@ -153,7 +180,7 @@ export const BoardKind = linearIssuesPlugin.thing("board", {
 	ticks: {
 		read: {
 			label: messages.message("tickRead"),
-			gives: ["configured", "defaultFolder", "links", "listProjects", "listIssues", "getRepoInfo"],
+			gives: ["configured", "defaultFolder", "links", "listProjects", "listIssues", "listFolders", "getRepoInfo"],
 			atLeast: viewer,
 		},
 		work: {

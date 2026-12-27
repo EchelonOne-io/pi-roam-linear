@@ -3,7 +3,7 @@
 import { arr, bool, defineFacet, str } from "@earendil-works/pi-roam/v1";
 import { thingServer } from "@earendil-works/pi-roam/v1/server";
 import { BoardKind, IssueLink } from "./contract.ts";
-import { createGitBranch, inspectGitRepo } from "./git.ts";
+import { createGitBranch, inspectGitRepo, listDirectoryFolders } from "./git.ts";
 import { fetchLinearIssues, fetchLinearProjects } from "./linear-api.ts";
 import { linearIssuesPlugin } from "./plugin.ts";
 
@@ -66,6 +66,7 @@ export default defineFacet((host) => {
 						...(query === undefined ? {} : { query }),
 						...(projectId === undefined ? {} : { projectId }),
 					}),
+				listFolders: async ({ path: dirPath }) => listDirectoryFolders(dirPath),
 				getRepoInfo: ({ folder }) => inspectGitRepo(folder),
 				createBranch: async ({ folder, branch, mode, baseBranch, issue }, ctx) => {
 					const result = await createGitBranch({

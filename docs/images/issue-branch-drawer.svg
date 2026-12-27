@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="620" viewBox="0 0 960 620" role="img" aria-label="Linear Issues for Pi Roam — Issue branch drawer with Markdown body and repo browser">
+  <defs>
+    <style>
+      .bg { fill: #0f1117; }
+      .panel { fill: #161922; stroke: #262b38; stroke-width: 1; }
+      .drawer { fill: #191c2b; stroke: #4852a8; stroke-width: 1.25; }
+      .md-box { fill: #12151f; stroke: #262b38; stroke-width: 1; }
+      .input { fill: #11141c; stroke: #2a3142; stroke-width: 1; }
+      .btn { fill: #1f2432; stroke: #31394d; stroke-width: 1; }
+      .btn-primary { fill: #5e6ad2; }
+      .badge-green { fill: #132a1d; stroke: #1f5c37; stroke-width: 1; }
+      .badge-amber { fill: #2c2212; }
+      .badge-muted { fill: #242938; }
+      .pill { fill: #191d27; stroke: #2f3649; stroke-width: 1; }
+      .pill-active { fill: #262c44; stroke: #5e6ad2; stroke-width: 1; }
+      .banner { fill: #132a1d; stroke: #22c55e; stroke-width: 1; }
+      .title { fill: #f1f5f9; font: 700 18px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .h3 { fill: #f1f5f9; font: 600 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .label { fill: #94a3b8; font: 600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .text { fill: #cbd5e1; font: 500 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .btn-text { fill: #f8fafc; font: 600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .muted { fill: #8b95a7; font: 400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .mono { fill: #cbd5e1; font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .code { fill: #a5b4fc; font: 500 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .green-text { fill: #4ade80; font: 600 11px ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .amber-text { fill: #fbbf24; font: 600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    </style>
+  </defs>
+
+  <rect width="960" height="620" rx="16" class="bg"/>
+  <rect x="24" y="20" width="912" height="580" rx="12" class="panel"/>
+
+  <!-- Header -->
+  <text x="52" y="60" class="muted">← Projects</text>
+  <text x="132" y="60" class="title">Core Platform</text>
+  <rect x="262" y="43" width="28" height="22" rx="11" class="badge-muted"/>
+  <text x="276" y="58" text-anchor="middle" class="btn-text">14</text>
+  <text x="720" y="58" fill="#7c87e8" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="500">Open in Linear ↗</text>
+  <rect x="832" y="39" width="76" height="30" rx="8" class="btn"/>
+  <text x="870" y="58" text-anchor="middle" class="text">Refresh</text>
+
+  <!-- Drawer -->
+  <rect x="52" y="84" width="856" height="432" rx="12" class="drawer"/>
+
+  <!-- Drawer header -->
+  <circle cx="76" cy="112" r="4.5" fill="#f97316"/>
+  <text x="88" y="116" class="mono">ENG-142</text>
+  <rect x="156" y="102" width="76" height="20" rx="10" class="badge-amber"/>
+  <text x="194" y="116" text-anchor="middle" class="amber-text">In Progress</text>
+  <text x="242" y="116" class="muted">ENG · Brandon</text>
+  <text x="72" y="140" class="h3">Fix OAuth token refresh race in worker</text>
+  <text x="752" y="116" fill="#7c87e8" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="500">Open in Linear ↗</text>
+  <text x="862" y="116" class="muted">Close</text>
+
+  <!-- Markdown description preview -->
+  <rect x="72" y="156" width="816" height="94" rx="8" class="md-box"/>
+  <text x="88" y="178" class="text">Two concurrent requests can trigger <tspan class="code">refreshAccessToken()</tspan> with a stale cursor.</text>
+  <text x="88" y="200" class="muted">☑  Serialize refresh calls with an in-flight promise</text>
+  <text x="88" y="220" class="muted">☐  Add retry test for HTTP 401 token expiry</text>
+  <text x="88" y="239" class="muted">☐  Verify session stays connected after reload</text>
+
+  <!-- Form grid -->
+  <text x="72" y="274" class="label">Branch name</text>
+  <rect x="72" y="282" width="398" height="34" rx="8" class="input"/>
+  <text x="86" y="303" class="mono">eng-142-fix-oauth-refresh</text>
+
+  <text x="490" y="274" class="label">Base branch (optional)</text>
+  <rect x="490" y="282" width="398" height="34" rx="8" class="input"/>
+  <text x="504" y="303" class="muted">Current HEAD</text>
+
+  <text x="72" y="338" class="label">Repository folder</text>
+  <rect x="72" y="346" width="600" height="34" rx="8" class="input"/>
+  <text x="86" y="367" class="mono">~/code/pi-roam-app</text>
+  <rect x="682" y="346" width="96" height="34" rx="8" class="btn"/>
+  <text x="730" y="367" text-anchor="middle" class="text">Browse…</text>
+  <rect x="786" y="346" width="102" height="34" rx="8" class="btn"/>
+  <text x="837" y="367" text-anchor="middle" class="text">Save default</text>
+
+  <!-- Repo status bar -->
+  <rect x="72" y="390" width="816" height="30" rx="8" fill="#12151f"/>
+  <rect x="84" y="396" width="44" height="18" rx="4" fill="#232836"/>
+  <text x="106" y="409" text-anchor="middle" class="mono">main</text>
+  <text x="138" y="409" class="green-text">Clean working tree</text>
+
+  <!-- Mode pills -->
+  <rect x="72" y="432" width="96" height="24" rx="12" class="pill"/>
+  <text x="120" y="448" text-anchor="middle" class="muted">New branch</text>
+  <rect x="176" y="432" width="104" height="24" rx="12" class="pill-active"/>
+  <text x="228" y="448" text-anchor="middle" class="btn-text">Git worktree</text>
+
+  <!-- Action buttons -->
+  <rect x="72" y="466" width="132" height="34" rx="8" class="btn-primary"/>
+  <text x="138" y="487" text-anchor="middle" class="btn-text">Create worktree</text>
+  <rect x="214" y="466" width="144" height="34" rx="8" class="btn"/>
+  <text x="286" y="487" text-anchor="middle" class="text">Copy issue prompt</text>
+  <rect x="368" y="466" width="142" height="34" rx="8" class="btn"/>
+  <text x="439" y="487" text-anchor="middle" class="muted">Copy git command</text>
+
+  <!-- Result banner -->
+  <rect x="528" y="466" width="360" height="34" rx="8" class="banner"/>
+  <text x="542" y="487" class="green-text">✓ Created branch "eng-142-fix-oauth-refresh"</text>
+
+  <!-- Next issue row preview -->
+  <rect x="52" y="532" width="856" height="50" rx="10" fill="#191d27" stroke="#282e3d"/>
+  <circle cx="76" cy="557" r="4.5" fill="#eab308"/>
+  <text x="88" y="561" class="mono">ENG-148</text>
+  <text x="158" y="561" class="text">Add keyboard shortcut for quick project filter</text>
+  <rect x="526" y="547" width="166" height="20" rx="10" class="badge-green"/>
+  <text x="538" y="561" class="green-text">⎇ eng-148-project-filter</text>
+  <rect x="802" y="542" width="90" height="30" rx="8" class="btn"/>
+  <text x="847" y="561" text-anchor="middle" class="text">Start work</text>
+</svg>

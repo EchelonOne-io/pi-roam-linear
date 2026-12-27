@@ -240,7 +240,7 @@ export async function fetchLinearIssues(
 				id: node.id,
 				identifier: node.identifier,
 				title: node.title,
-				description: (node.description ?? "").slice(0, 1200),
+				description: (node.description ?? "").slice(0, 12_000),
 				url: node.url,
 				stateName: node.state?.name ?? "Unknown",
 				stateType: node.state?.type ?? "unstarted",

@@ -72,6 +72,12 @@ it("creates a git branch and a git worktree in a real repository", async () => {
 		const board = await k.thingIn(k.pi);
 		await k.role(k.pi, board, { kind: "person", person: ann.person }, "participant");
 		await k.holding(ann, k.pi, board, async (ref, ctx) => {
+			const listing = await ref.listFolders!({ path: tempRoot }, ctx);
+			assert.equal(listing.error, "");
+			const demoEntry = listing.entries.find((entry) => entry.name === "demo-repo");
+			assert.ok(demoEntry !== undefined);
+			assert.equal(demoEntry.isGitRepo, true);
+
 			const infoBefore = await ref.getRepoInfo!({ folder: repoDir }, ctx);
 			assert.equal(infoBefore.valid, true);
 			assert.equal(infoBefore.dirtyCount, 0);

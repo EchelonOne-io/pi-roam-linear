@@ -28,6 +28,7 @@ import {
 	BoardView,
 	type BranchMode,
 	type BranchResult,
+	type DirectoryListing,
 	type IssueLink,
 	type IssueScope,
 	type LinearIssue,
@@ -35,6 +36,7 @@ import {
 	type RepoInfo,
 } from "./contract.ts";
 import { slugifyBranchName } from "./linear-api.ts";
+import { Markdown } from "./markdown.tsx";
 import { messages } from "./messages.ts";
 
 type SortMode = "priority" | "updated" | "id";
@@ -169,6 +171,7 @@ function BoardScreen({
 	const { t } = useMessages(messages);
 
 	const [apiKeyInput, setApiKeyInput] = useState("");
+	const [defaultFolderInput, setDefaultFolderInput] = useState(defaultFolder);
 	const [showSettings, setShowSettings] = useState(false);
 
 	// Step 1: Projects
@@ -197,7 +200,20 @@ function BoardScreen({
 	const [repoInfo, setRepoInfo] = useState<RepoInfo | null>(null);
 	const [checkingRepo, setCheckingRepo] = useState(false);
 
+	// Inline repository folder browser (issue drawer)
+	const [showBrowser, setShowBrowser] = useState(false);
+	const [listing, setListing] = useState<DirectoryListing | null>(null);
+	const [loadingListing, setLoadingListing] = useState(false);
+	const [folderFilter, setFolderFilter] = useState("");
+
+	// Inline folder browser (settings default code folder)
+	const [showSettingsBrowser, setShowSettingsBrowser] = useState(false);
+	const [settingsListing, setSettingsListing] = useState<DirectoryListing | null>(null);
+	const [loadingSettingsListing, setLoadingSettingsListing] = useState(false);
+	const [settingsFolderFilter, setSettingsFolderFilter] = useState("");
+
 	useEffect(() => {
+		setDefaultFolderInput(defaultFolder);
 		if (defaultFolder && folder.trim() === "") setFolder(defaultFolder);
 	}, [defaultFolder, folder]);
 
@@ -369,6 +385,14 @@ function BoardScreen({
 		});
 	};
 
+	const handleSaveDefaultFolder = () => {
+		if (configure === undefined) return;
+		void action.run(async (ctx) => {
+			await configure.setDefaultFolder({ folder: defaultFolderInput.trim() }, ctx);
+			setFolder(defaultFolderInput.trim());
+		});
+	};
+
 	const handleSaveFolder = () => {
 		if (configure === undefined) return;
 		void action.run(async (ctx) => {
@@ -403,6 +427,83 @@ function BoardScreen({
 			}
 		});
 	};
+
+	const loadFolders = useCallback(
+		async (targetPath?: string) => {
+			if (read === undefined) return;
+			setLoadingListing(true);
+			try {
+				const result = await read.listFolders(
+					targetPath === undefined || targetPath.trim() === "" ? {} : { path: targetPath.trim() },
+					BACKGROUND_CONTEXT,
+				);
+				setListing(result);
+				setFolderFilter("");
+			} catch (error) {
+				setLoadError(error instanceof Error ? error.message : String(error));
+			} finally {
+				setLoadingListing(false);
+			}
+		},
+		[read],
+	);
+
+	const openOrToggleBrowser = () => {
+		if (showBrowser) {
+			setShowBrowser(false);
+			return;
+		}
+		setShowBrowser(true);
+		void loadFolders(folder.trim() || defaultFolder.trim());
+	};
+
+	const pickRepoFolder = (selectedPath: string) => {
+		setFolder(selectedPath);
+		setShowBrowser(false);
+	};
+
+	const visibleEntries = useMemo(() => {
+		if (listing === null) return [];
+		const q = folderFilter.trim().toLowerCase();
+		if (q === "") return listing.entries;
+		return listing.entries.filter((entry) => entry.name.toLowerCase().includes(q));
+	}, [listing, folderFilter]);
+
+	const loadSettingsFolders = useCallback(
+		async (targetPath?: string) => {
+			if (read === undefined) return;
+			setLoadingSettingsListing(true);
+			try {
+				const result = await read.listFolders(
+					targetPath === undefined || targetPath.trim() === "" ? {} : { path: targetPath.trim() },
+					BACKGROUND_CONTEXT,
+				);
+				setSettingsListing(result);
+				setSettingsFolderFilter("");
+			} catch (error) {
+				setLoadError(error instanceof Error ? error.message : String(error));
+			} finally {
+				setLoadingSettingsListing(false);
+			}
+		},
+		[read],
+	);
+
+	const openOrToggleSettingsBrowser = () => {
+		if (showSettingsBrowser) {
+			setShowSettingsBrowser(false);
+			return;
+		}
+		setShowSettingsBrowser(true);
+		void loadSettingsFolders(defaultFolderInput.trim() || defaultFolder.trim());
+	};
+
+	const visibleSettingsEntries = useMemo(() => {
+		if (settingsListing === null) return [];
+		const q = settingsFolderFilter.trim().toLowerCase();
+		if (q === "") return settingsListing.entries;
+		return settingsListing.entries.filter((entry) => entry.name.toLowerCase().includes(q));
+	}, [settingsListing, settingsFolderFilter]);
 
 	const copyText = async (text: string, kind: "prompt" | "command") => {
 		try {
@@ -439,21 +540,125 @@ function BoardScreen({
 
 	const settingsCard = showSettings && configure !== undefined && (
 		<Card>
-			<Stack gap="small">
+			<Stack gap="medium">
 				<Strong>{t("settings")}</Strong>
-				<Input
-					type="password"
-					value={apiKeyInput}
-					placeholder={t("apiKeyPlaceholder")}
-					onChange={(event) => setApiKeyInput(event.target.value)}
-				/>
-				<div className={styles.actionsRow}>
-					<Button pending={action.pending} disabled={apiKeyInput.trim() === ""} onClick={handleSaveKey}>
-						{t("saveKey")}
-					</Button>
-					<Button hierarchy="secondary" pending={action.pending} onClick={handleClearKey}>
-						{t("clearKey")}
-					</Button>
+				<div className={styles.field}>
+					<span className={styles.fieldLabel}>{t("defaultFolderLabel")}</span>
+					<div className={styles.inlineInputRow}>
+						<Input
+							value={defaultFolderInput}
+							placeholder={t("repoFolderPlaceholder")}
+							onChange={(event) => setDefaultFolderInput(event.target.value)}
+						/>
+						{read !== undefined && (
+							<Button hierarchy="secondary" onClick={openOrToggleSettingsBrowser}>
+								{showSettingsBrowser ? t("closeBrowser") : t("browse")}
+							</Button>
+						)}
+						<Button hierarchy="secondary" pending={action.pending} onClick={handleSaveDefaultFolder}>
+							{t("saveFolder")}
+						</Button>
+					</div>
+					{showSettingsBrowser && (
+						<div className={styles.browser}>
+							{settingsListing !== null && settingsListing.quickRoots.length > 0 && (
+								<div className={styles.pills}>
+									{settingsListing.quickRoots.map((root) => (
+										<button
+											key={root.path}
+											type="button"
+											className={`${styles.pill} ${settingsListing.currentPath === root.path ? styles.pillActive : ""}`}
+											onClick={() => void loadSettingsFolders(root.path)}
+										>
+											{root.label}
+										</button>
+									))}
+								</div>
+							)}
+							<div className={styles.browserBar}>
+								<Button
+									hierarchy="tertiary"
+									density="compact"
+									disabled={!settingsListing?.parentPath || loadingSettingsListing}
+									onClick={() => {
+										if (settingsListing?.parentPath) void loadSettingsFolders(settingsListing.parentPath);
+									}}
+								>
+									{t("parentFolder")}
+								</Button>
+								<span className={styles.browserPath} title={settingsListing?.currentPath ?? ""}>
+									{settingsListing?.currentPath ?? "…"}
+								</span>
+								{settingsListing !== null && (
+									<Button
+										hierarchy="primary"
+										density="compact"
+										onClick={() => {
+											setDefaultFolderInput(settingsListing.currentPath);
+											setShowSettingsBrowser(false);
+										}}
+									>
+										{t("useFolder")}
+									</Button>
+								)}
+							</div>
+							<Input
+								value={settingsFolderFilter}
+								placeholder={t("filterFoldersPlaceholder")}
+								onChange={(event) => setSettingsFolderFilter(event.target.value)}
+							/>
+							{settingsListing?.error ? (
+								<span className={styles.repoStatusError}>{settingsListing.error}</span>
+							) : visibleSettingsEntries.length === 0 ? (
+								<span className={styles.metaText}>{loadingSettingsListing ? "…" : t("noSubfolders")}</span>
+							) : (
+								<div className={styles.browserList}>
+									{visibleSettingsEntries.map((entry) => (
+										<div key={entry.path} className={styles.browserRow}>
+											<button
+												type="button"
+												className={styles.browserNameBtn}
+												onClick={() => void loadSettingsFolders(entry.path)}
+											>
+												<span className={styles.browserName}>
+													{entry.isGitRepo ? "📦" : "📁"} {entry.name}
+												</span>
+												{entry.isGitRepo && <span className={styles.gitBadge}>{t("gitBadge")}</span>}
+											</button>
+											<Button
+												hierarchy="secondary"
+												density="compact"
+												onClick={() => {
+													setDefaultFolderInput(entry.path);
+													setShowSettingsBrowser(false);
+												}}
+											>
+												{t("selectFolder")}
+											</Button>
+										</div>
+									))}
+								</div>
+							)}
+						</div>
+					)}
+					<span className={styles.metaText}>{t("defaultFolderHint")}</span>
+				</div>
+				<div className={styles.field}>
+					<span className={styles.fieldLabel}>{t("apiKeyLabel")}</span>
+					<Input
+						type="password"
+						value={apiKeyInput}
+						placeholder={t("apiKeyPlaceholder")}
+						onChange={(event) => setApiKeyInput(event.target.value)}
+					/>
+					<div className={styles.actionsRow}>
+						<Button pending={action.pending} disabled={apiKeyInput.trim() === ""} onClick={handleSaveKey}>
+							{t("saveKey")}
+						</Button>
+						<Button hierarchy="secondary" pending={action.pending} onClick={handleClearKey}>
+							{t("clearKey")}
+						</Button>
+					</div>
 				</div>
 			</Stack>
 		</Card>
@@ -707,9 +912,7 @@ function BoardScreen({
 						</div>
 					)}
 
-					{selected.description.trim().length > 0 && (
-						<p className={styles.description}>{selected.description.trim()}</p>
-					)}
+					{selected.description.trim().length > 0 && <Markdown text={selected.description.trim()} />}
 
 					<div className={styles.formGrid}>
 						<div className={styles.field}>
@@ -732,12 +935,109 @@ function BoardScreen({
 									placeholder={t("repoFolderPlaceholder")}
 									onChange={(event) => setFolder(event.target.value)}
 								/>
+								{read !== undefined && (
+									<Button hierarchy="secondary" onClick={openOrToggleBrowser}>
+										{showBrowser ? t("closeBrowser") : t("browse")}
+									</Button>
+								)}
 								{configure !== undefined && (
 									<Button hierarchy="secondary" pending={action.pending} onClick={handleSaveFolder}>
 										{t("saveFolder")}
 									</Button>
 								)}
 							</div>
+							{showBrowser && (
+								<div className={styles.browser}>
+									{listing !== null && (listing.quickRoots.length > 0 || defaultFolder.trim() !== "") && (
+										<div className={styles.pills}>
+											{defaultFolder.trim() !== "" && (
+												<button
+													type="button"
+													className={`${styles.pill} ${listing.currentPath === defaultFolder.trim() ? styles.pillActive : ""}`}
+													onClick={() => void loadFolders(defaultFolder.trim())}
+												>
+													{defaultFolder.trim()}
+												</button>
+											)}
+											{listing.quickRoots
+												.filter(
+													(root) =>
+														root.label !== defaultFolder.trim() && root.path !== defaultFolder.trim(),
+												)
+												.map((root) => (
+													<button
+														key={root.path}
+														type="button"
+														className={`${styles.pill} ${listing.currentPath === root.path ? styles.pillActive : ""}`}
+														onClick={() => void loadFolders(root.path)}
+													>
+														{root.label}
+													</button>
+												))}
+										</div>
+									)}
+									<div className={styles.browserBar}>
+										<Button
+											hierarchy="tertiary"
+											density="compact"
+											disabled={!listing?.parentPath || loadingListing}
+											onClick={() => {
+												if (listing?.parentPath) void loadFolders(listing.parentPath);
+											}}
+										>
+											{t("parentFolder")}
+										</Button>
+										<span className={styles.browserPath} title={listing?.currentPath ?? ""}>
+											{listing?.currentPath ?? "…"}
+										</span>
+										{listing?.isGitRepo && (
+											<Button
+												hierarchy="primary"
+												density="compact"
+												onClick={() => pickRepoFolder(listing.currentPath)}
+											>
+												{t("useThisFolder")}
+											</Button>
+										)}
+									</div>
+									<Input
+										value={folderFilter}
+										placeholder={t("filterFoldersPlaceholder")}
+										onChange={(event) => setFolderFilter(event.target.value)}
+									/>
+									{listing?.error ? (
+										<span className={styles.repoStatusError}>{listing.error}</span>
+									) : visibleEntries.length === 0 ? (
+										<span className={styles.metaText}>{loadingListing ? "…" : t("noSubfolders")}</span>
+									) : (
+										<div className={styles.browserList}>
+											{visibleEntries.map((entry) => (
+												<div key={entry.path} className={styles.browserRow}>
+													<button
+														type="button"
+														className={styles.browserNameBtn}
+														onClick={() => void loadFolders(entry.path)}
+													>
+														<span className={styles.browserName}>
+															{entry.isGitRepo ? "📦" : "📁"} {entry.name}
+														</span>
+														{entry.isGitRepo && <span className={styles.gitBadge}>{t("gitBadge")}</span>}
+													</button>
+													{entry.isGitRepo && (
+														<Button
+															hierarchy="secondary"
+															density="compact"
+															onClick={() => pickRepoFolder(entry.path)}
+														>
+															{t("selectFolder")}
+														</Button>
+													)}
+												</div>
+											))}
+										</div>
+									)}
+								</div>
+							)}
 						</div>
 					</div>
 
