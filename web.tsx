@@ -4,23 +4,32 @@ import { Button, Card, EmptyState, Heading, Input, Link, Stack, Strong, Text } f
 import {
 	BACKGROUND_CONTEXT,
 	defineFacet,
+	PI_WORKSPACE,
 	type SessionId,
 	type ThingId,
 	Translations,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
+import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	AddIcon,
+	type Command,
+	command,
 	ErrorLine,
 	type ThingViewProps,
 	thingPage,
 	useAction,
+	useCommand,
 	useHeld,
+	useLinks,
 	useMessages,
+	useRolePlaces,
 	useThings,
+	useWorkspace,
 	plugin as webPlugin,
 } from "@earendil-works/pi-roam/v1/web";
-import { SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
+import { SessionParts, type SideCommandsProps, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import styles from "./board.module.css";
 import {
@@ -31,6 +40,7 @@ import {
 	type DirectoryListing,
 	type IssueLink,
 	type IssueScope,
+	type LinearCycle,
 	type LinearIssue,
 	type LinearProject,
 	type RepoInfo,
@@ -48,8 +58,23 @@ const linearIssuesWeb = webPlugin("brandon.linear-issues");
 /** Side panel / tab entry inside any session's `+` menu, right beside the conversation. */
 export const LinearIssuesPaneToken = linearIssuesWeb.sidePart<undefined>("issues");
 
+/** Cmd+K command to open the Linear Issues side tab in the focused session. */
+export const OpenLinearIssues: Command = {
+	id: linearIssuesWeb.id("open"),
+	title: messages.message("openCommand"),
+	icon: AddIcon,
+};
+
+function LinearIssuesCommands({ open }: SideCommandsProps<undefined>) {
+	useCommand(OpenLinearIssues, () => open());
+	return null;
+}
+
 const BOARD_FILTER = { kind: BoardKind } as const;
 const BOARD_READ = ["configured", "defaultFolder", "links"] as const;
+const DEVICE_FILTER = { kind: ThisDevice } as const;
+const MAKES_SESSION = { makes: SessionWorkspace } as const;
+const NO_READ = [] as const;
 
 export default defineFacet((_host, self) => {
 	thingPage(self, BoardKind, {
@@ -71,9 +96,11 @@ export default defineFacet((_host, self) => {
 			title: messages.message("kindTitle"),
 			icon: AddIcon,
 			component: LinearIssuesSidePane,
+			commands: LinearIssuesCommands,
 			keepMounted: true,
 		}),
 	]);
+	command(self, OpenLinearIssues);
 	self.contribute(Translations, messages.translations);
 });
 
@@ -114,7 +141,7 @@ function HeldBoardPane({ workspace, thing }: { readonly workspace: WorkspaceId; 
 			</div>
 		);
 	}
-	return <BoardScreen held={held.held} />;
+	return <BoardScreen held={held.held} workspace={workspace} />;
 }
 
 function buildIssuePrompt(issue: LinearIssue, branch: string, folder: string): string {
@@ -160,19 +187,45 @@ function priorityRank(priority: number): number {
 	return priority === 0 ? 5 : priority;
 }
 
+function formatCycleDate(iso: string): string {
+	const d = new Date(iso);
+	if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+	return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
 function BoardScreen({
 	held,
-}: Pick<ThingViewProps<typeof BoardKind, ["configured", "defaultFolder", "links"]>, "held">) {
+	workspace,
+}: Pick<ThingViewProps<typeof BoardKind, ["configured", "defaultFolder", "links"]>, "held" | "workspace">) {
 	const { configured, defaultFolder, links } = held.data;
 	const read = held.can.read;
 	const work = held.can.work;
 	const configure = held.can.configure;
 	const action = useAction(held);
+	const navLinks = useLinks();
+	const railRoot = PI_WORKSPACE;
+	const rolePlaces = useRolePlaces(railRoot, MAKES_SESSION);
+	const availablePlaces = useMemo(() => {
+		if (rolePlaces.kind !== "ready") return [];
+		return rolePlaces.rows;
+	}, [rolePlaces]);
+	const [targetWorkspaceId, setTargetWorkspaceId] = useState<WorkspaceId>(PI_WORKSPACE);
+	const placeHeld = useWorkspace(targetWorkspaceId, NO_READ);
+	const devices = useThings(targetWorkspaceId, DEVICE_FILTER);
+	const deviceId = devices.kind === "ready" ? (devices.rows[0]?.thing as MachineId | undefined) : undefined;
 	const { t } = useMessages(messages);
 
 	const [apiKeyInput, setApiKeyInput] = useState("");
 	const [defaultFolderInput, setDefaultFolderInput] = useState(defaultFolder);
 	const [showSettings, setShowSettings] = useState(false);
+
+	// Top-level tab: Projects vs Cycles (Cycles tab appears automatically when cycles exist in Linear)
+	const [activeTab, setActiveTab] = useState<"projects" | "cycles">("projects");
+	const [cycles, setCycles] = useState<LinearCycle[]>([]);
+	const [loadingCycles, setLoadingCycles] = useState(false);
+	const [expandedCycleId, setExpandedCycleId] = useState<string | null>(null);
+	const [cycleIssues, setCycleIssues] = useState<Record<string, LinearIssue[]>>({});
+	const [loadingCycleId, setLoadingCycleId] = useState<string | null>(null);
 
 	// Step 1: Projects
 	const [projects, setProjects] = useState<LinearProject[]>([]);
@@ -217,6 +270,41 @@ function BoardScreen({
 		if (defaultFolder && folder.trim() === "") setFolder(defaultFolder);
 	}, [defaultFolder, folder]);
 
+	const loadCycles = useCallback(async () => {
+		if (!configured || read === undefined) return;
+		setLoadingCycles(true);
+		try {
+			const result = await read.listCycles(BACKGROUND_CONTEXT);
+			setCycles([...result]);
+		} catch {
+			// Workspaces without cycles simply hide the tab.
+			setCycles([]);
+		} finally {
+			setLoadingCycles(false);
+		}
+	}, [configured, read]);
+
+	const toggleCycle = (cycleId: string) => {
+		if (expandedCycleId === cycleId) {
+			setExpandedCycleId(null);
+			return;
+		}
+		setExpandedCycleId(cycleId);
+		if (cycleIssues[cycleId] !== undefined || read === undefined) return;
+		setLoadingCycleId(cycleId);
+		void read
+			.listIssues({ cycleId, scope: "all" }, BACKGROUND_CONTEXT)
+			.then((result) => {
+				setCycleIssues((prev) => ({ ...prev, [cycleId]: [...result] }));
+			})
+			.catch((error) => {
+				setLoadError(error instanceof Error ? error.message : String(error));
+			})
+			.finally(() => {
+				setLoadingCycleId(null);
+			});
+	};
+
 	const loadProjects = useCallback(async () => {
 		if (!configured || read === undefined) return;
 		setLoadingProjects(true);
@@ -249,8 +337,11 @@ function BoardScreen({
 	);
 
 	useEffect(() => {
-		if (configured) void loadProjects();
-	}, [configured, loadProjects]);
+		if (configured) {
+			void loadProjects();
+			void loadCycles();
+		}
+	}, [configured, loadProjects, loadCycles]);
 
 	useEffect(() => {
 		if (configured && activeProject !== null) {
@@ -345,15 +436,38 @@ function BoardScreen({
 		return map;
 	}, [links]);
 
+	const matchWorkspace = useCallback(
+		(folderPath: string, projectName: string): WorkspaceId => {
+			if (availablePlaces.length === 0) return workspace;
+			const baseName = folderPath.trim().replace(/\/+$/, "").split("/").pop()?.toLowerCase() ?? "";
+			const projLower = projectName.trim().toLowerCase();
+			const byFolder =
+				baseName !== ""
+					? availablePlaces.find((p) => {
+							const pName = p.name.trim().toLowerCase();
+							return pName === baseName || baseName.startsWith(`${pName}-`) || pName.includes(baseName);
+						})
+					: undefined;
+			if (byFolder !== undefined) return byFolder.workspace;
+			const byProject =
+				projLower !== "" ? availablePlaces.find((p) => p.name.trim().toLowerCase() === projLower) : undefined;
+			if (byProject !== undefined) return byProject.workspace;
+			return workspace;
+		},
+		[availablePlaces, workspace],
+	);
+
 	const selectIssue = (issue: LinearIssue) => {
 		const existing = linksByIssueId.get(issue.id);
+		const nextFolder = existing?.folder ?? (defaultFolder || folder);
 		setSelected(issue);
 		setBranchName(existing?.branch ?? slugifyBranchName(issue.identifier, issue.title));
-		setFolder(existing?.folder ?? (defaultFolder || folder));
+		setFolder(nextFolder);
 		setMode(existing?.mode ?? "branch");
 		setBaseBranch("");
 		setBranchResult(null);
 		setCopiedKind(null);
+		setTargetWorkspaceId(matchWorkspace(nextFolder, issue.projectName || activeProject?.name || ""));
 	};
 
 	const handleUnlink = (issueId: string) => {
@@ -400,6 +514,31 @@ function BoardScreen({
 		});
 	};
 
+	const openWorkSession = async (
+		issue: { readonly identifier: string; readonly title: string },
+		targetFolder: string,
+		ctx: Parameters<Parameters<typeof action.run>[0]>[0],
+	) => {
+		const make = placeHeld.kind === "ready" ? placeHeld.held.can.make : undefined;
+		if (make === undefined || deviceId === undefined) return false;
+		const sessionName = `${issue.identifier}: ${issue.title}`.slice(0, 80);
+		const { workspace: newSession } = await make.makeWorkspace(
+			{
+				kind: SessionWorkspace.name,
+				name: sessionName,
+				input: {
+					location: {
+						kind: "folder",
+						location: { machine: deviceId, folder: targetFolder },
+					},
+				},
+			},
+			ctx,
+		);
+		navLinks.open({ kind: "workspace", workspace: newSession });
+		return true;
+	};
+
 	const handleCreateBranch = () => {
 		if (work === undefined || selected === null) return;
 		setBranchResult(null);
@@ -425,6 +564,21 @@ function BoardScreen({
 				const refreshed = await read.getRepoInfo({ folder: folder.trim() }, ctx);
 				setRepoInfo(refreshed);
 			}
+			try {
+				await navigator.clipboard?.writeText(buildIssuePrompt(selected, res.branch, res.folder));
+			} catch {
+				// Clipboard optional.
+			}
+			await openWorkSession(selected, res.folder, ctx);
+		});
+	};
+
+	const handleStartSessionOnly = (
+		issue: { readonly identifier: string; readonly title: string },
+		targetFolder: string,
+	) => {
+		void action.run(async (ctx) => {
+			await openWorkSession(issue, targetFolder, ctx);
 		});
 	};
 
@@ -460,6 +614,9 @@ function BoardScreen({
 	const pickRepoFolder = (selectedPath: string) => {
 		setFolder(selectedPath);
 		setShowBrowser(false);
+		if (selected !== null) {
+			setTargetWorkspaceId(matchWorkspace(selectedPath, selected.projectName || activeProject?.name || ""));
+		}
 	};
 
 	const visibleEntries = useMemo(() => {
@@ -664,17 +821,25 @@ function BoardScreen({
 		</Card>
 	);
 
-	// Step 1: Projects grid
+	// Step 1: Projects / Cycles view
 	if (activeProject === null) {
+		const isCycles = activeTab === "cycles" && cycles.length > 0;
 		return (
 			<div className={styles.root}>
 				<div className={styles.header}>
 					<div className={styles.headerLeft}>
 						<Heading level={2}>{t("kindTitle")}</Heading>
-						<span className={styles.countBadge}>{visibleProjects.length}</span>
+						<span className={styles.countBadge}>{isCycles ? cycles.length : visibleProjects.length}</span>
 					</div>
 					<div className={styles.headerActions}>
-						<Button hierarchy="secondary" pending={loadingProjects} onClick={() => void loadProjects()}>
+						<Button
+							hierarchy="secondary"
+							pending={loadingProjects || loadingCycles}
+							onClick={() => {
+								void loadProjects();
+								void loadCycles();
+							}}
+						>
 							{t("refresh")}
 						</Button>
 						{configure !== undefined && (
@@ -687,98 +852,247 @@ function BoardScreen({
 
 				{settingsCard}
 
-				<div className={styles.searchRow}>
-					<div className={styles.searchInput}>
-						<Input
-							value={projectQuery}
-							placeholder={t("searchProjectsPlaceholder")}
-							onChange={(event) => setProjectQuery(event.target.value)}
-						/>
-					</div>
-				</div>
-
-				<ErrorLine text={loadError ?? action.error} />
-
-				{links.length > 0 && (
-					<div className={styles.list}>
-						{links.slice(0, 8).map((link) => (
-							<div key={link.issueId} className={styles.row} data-linked-issue={link.identifier}>
-								<div className={styles.rowMain}>
-									<div className={styles.rowTop}>
-										<span className={styles.identifier}>{link.identifier}</span>
-										<span className={styles.issueTitle}>{link.title}</span>
-									</div>
-									<div className={styles.rowMeta}>
-										<span className={styles.linkedBadge}>⎇ {link.branch}</span>
-										{link.projectName && <span className={styles.metaText}>{link.projectName}</span>}
-										<span className={styles.metaText}>{link.folder}</span>
-									</div>
-								</div>
-								<div className={styles.actionsRow}>
-									{link.url && (
-										<Link href={link.url} target="_blank" rel="noreferrer">
-											Linear ↗
-										</Link>
-									)}
-									{work !== undefined && (
-										<Button hierarchy="tertiary" density="compact" onClick={() => handleUnlink(link.issueId)}>
-											{t("unlink")}
-										</Button>
-									)}
-								</div>
-							</div>
-						))}
+				{cycles.length > 0 && (
+					<div className={styles.tabs}>
+						<button
+							type="button"
+							className={`${styles.tab} ${!isCycles ? styles.tabActive : ""}`}
+							onClick={() => setActiveTab("projects")}
+						>
+							{t("tabProjects")} ({projects.length})
+						</button>
+						<button
+							type="button"
+							className={`${styles.tab} ${isCycles ? styles.tabActive : ""}`}
+							onClick={() => setActiveTab("cycles")}
+						>
+							{t("tabCycles")} ({cycles.length})
+						</button>
 					</div>
 				)}
 
-				{loadingProjects && projects.length === 0 ? (
-					<Text>{t("loadingProjects")}</Text>
-				) : visibleProjects.length === 0 && projectQuery.trim() !== "" ? (
-					<EmptyState.Root>
-						<EmptyState.Title level={3}>{t("emptyProjectsTitle")}</EmptyState.Title>
-						<EmptyState.Description>{t("emptyProjectsBody")}</EmptyState.Description>
-					</EmptyState.Root>
-				) : (
-					<div className={styles.projectGrid}>
-						{visibleProjects.map((project) => (
-							<button
-								key={project.id}
-								type="button"
-								className={styles.projectCard}
-								data-linear-project={project.name}
-								onClick={() => openProject({ id: project.id, name: project.name, url: project.url })}
-							>
-								<div className={styles.projectCardTop}>
-									<span className={styles.projectCardName}>{project.name}</span>
-									<span className={`${styles.statePill} ${stateClass(project.state)}`}>{project.state}</span>
+				{isCycles ? (
+					<div className={styles.cycleList}>
+						<ErrorLine text={loadError ?? action.error} />
+						{cycles.map((cycle) => {
+							const expanded = expandedCycleId === cycle.id;
+							const items = cycleIssues[cycle.id] ?? [];
+							const isLoading = loadingCycleId === cycle.id;
+							const badgeLabel = cycle.isActive
+								? t("cycleActive")
+								: cycle.isFuture
+									? t("cycleUpcoming")
+									: t("cyclePast");
+							const badgeStyle = cycle.isActive
+								? styles.stateStarted
+								: cycle.isFuture
+									? styles.stateUnstarted
+									: styles.stateBacklog;
+							return (
+								<div key={cycle.id} className={styles.cycleCard} data-linear-cycle={cycle.name}>
+									<button type="button" className={styles.cycleHeader} onClick={() => toggleCycle(cycle.id)}>
+										<div className={styles.cycleHeaderTop}>
+											<div className={styles.cycleHeaderLeft}>
+												<span className={styles.groupChevron}>{expanded ? "▾" : "▸"}</span>
+												<span className={styles.projectCardName}>{cycle.name}</span>
+												<span className={`${styles.statePill} ${badgeStyle}`}>{badgeLabel}</span>
+												{cycle.teamKey && <span className={styles.metaText}>{cycle.teamKey}</span>}
+											</div>
+											<span className={styles.metaText}>
+												{formatCycleDate(cycle.startsAt)} – {formatCycleDate(cycle.endsAt)} ·{" "}
+												{cycle.progress}%
+											</span>
+										</div>
+										<div className={styles.progressTrack}>
+											<div className={styles.progressFill} style={{ width: `${cycle.progress}%` }} />
+										</div>
+									</button>
+									{expanded && (
+										<div className={styles.cycleBody}>
+											{isLoading ? (
+												<div className={styles.row}>
+													<span className={styles.metaText}>{t("loadingIssues")}</span>
+												</div>
+											) : items.length === 0 ? (
+												<div className={styles.row}>
+													<span className={styles.metaText}>{t("emptyTitle")}</span>
+												</div>
+											) : (
+												items.map((issue) => {
+													const linked = linksByIssueId.get(issue.id);
+													return (
+														<div
+															key={issue.id}
+															className={styles.row}
+															data-linear-issue={issue.identifier}
+														>
+															<button
+																type="button"
+																className={styles.rowMain}
+																onClick={() => {
+																	setActiveProject({
+																		id: issue.projectName || "__none__",
+																		name: issue.projectName || cycle.name,
+																		url: "",
+																	});
+																	selectIssue(issue);
+																}}
+															>
+																<div className={styles.rowTop}>
+																	<span
+																		className={`${styles.priorityDot} ${priorityClass(issue.priority)}`}
+																		title={issue.priorityLabel}
+																	/>
+																	<span className={styles.identifier}>{issue.identifier}</span>
+																	<span className={styles.issueTitle}>{issue.title}</span>
+																</div>
+																<div className={styles.rowMeta}>
+																	<span
+																		className={`${styles.statePill} ${stateClass(issue.stateType)}`}
+																	>
+																		{issue.stateName}
+																	</span>
+																	{linked !== undefined && (
+																		<span className={styles.linkedBadge}>⎇ {linked.branch}</span>
+																	)}
+																	{issue.projectName && (
+																		<span className={styles.metaText}>{issue.projectName}</span>
+																	)}
+																</div>
+															</button>
+															<Button
+																hierarchy="secondary"
+																density="compact"
+																onClick={() => {
+																	setActiveProject({
+																		id: issue.projectName || "__none__",
+																		name: issue.projectName || cycle.name,
+																		url: "",
+																	});
+																	selectIssue(issue);
+																}}
+															>
+																{t("startWork")}
+															</Button>
+														</div>
+													);
+												})
+											)}
+										</div>
+									)}
 								</div>
-								<span className={styles.projectCardDesc}>{project.description || " "}</span>
-								<div className={styles.progressTrack}>
-									<div className={styles.progressFill} style={{ width: `${project.progress}%` }} />
-								</div>
-								<div className={styles.projectCardMeta}>
-									<span>
-										{[project.teamKeys.join(", "), project.leadName].filter(Boolean).join(" · ") || " "}
-									</span>
-									<span>{project.progress}%</span>
-								</div>
-							</button>
-						))}
-
-						{projectQuery.trim() === "" && (
-							<button
-								type="button"
-								className={styles.projectCard}
-								data-linear-project={t("noProjectIssues")}
-								onClick={() => openProject({ id: "__none__", name: t("noProjectIssues"), url: "" })}
-							>
-								<div className={styles.projectCardTop}>
-									<span className={styles.projectCardName}>{t("noProjectIssues")}</span>
-								</div>
-								<span className={styles.projectCardDesc}>{t("noProjectBody")}</span>
-							</button>
-						)}
+							);
+						})}
 					</div>
+				) : (
+					<>
+						<div className={styles.searchRow}>
+							<div className={styles.searchInput}>
+								<Input
+									value={projectQuery}
+									placeholder={t("searchProjectsPlaceholder")}
+									onChange={(event) => setProjectQuery(event.target.value)}
+								/>
+							</div>
+						</div>
+
+						<ErrorLine text={loadError ?? action.error} />
+
+						{links.length > 0 && (
+							<div className={styles.list}>
+								{links.slice(0, 8).map((link) => (
+									<div key={link.issueId} className={styles.row} data-linked-issue={link.identifier}>
+										<div className={styles.rowMain}>
+											<div className={styles.rowTop}>
+												<span className={styles.identifier}>{link.identifier}</span>
+												<span className={styles.issueTitle}>{link.title}</span>
+											</div>
+											<div className={styles.rowMeta}>
+												<span className={styles.linkedBadge}>⎇ {link.branch}</span>
+												{link.projectName && <span className={styles.metaText}>{link.projectName}</span>}
+												<span className={styles.metaText}>{link.folder}</span>
+											</div>
+										</div>
+										<div className={styles.actionsRow}>
+											<Button
+												hierarchy="secondary"
+												density="compact"
+												onClick={() => handleStartSessionOnly(link, link.folder)}
+											>
+												{t("startWorkSession")}
+											</Button>
+											{link.url && (
+												<Link href={link.url} target="_blank" rel="noreferrer">
+													Linear ↗
+												</Link>
+											)}
+											{work !== undefined && (
+												<Button
+													hierarchy="tertiary"
+													density="compact"
+													onClick={() => handleUnlink(link.issueId)}
+												>
+													{t("unlink")}
+												</Button>
+											)}
+										</div>
+									</div>
+								))}
+							</div>
+						)}
+
+						{loadingProjects && projects.length === 0 ? (
+							<Text>{t("loadingProjects")}</Text>
+						) : visibleProjects.length === 0 && projectQuery.trim() !== "" ? (
+							<EmptyState.Root>
+								<EmptyState.Title level={3}>{t("emptyProjectsTitle")}</EmptyState.Title>
+								<EmptyState.Description>{t("emptyProjectsBody")}</EmptyState.Description>
+							</EmptyState.Root>
+						) : (
+							<div className={styles.projectGrid}>
+								{visibleProjects.map((project) => (
+									<button
+										key={project.id}
+										type="button"
+										className={styles.projectCard}
+										data-linear-project={project.name}
+										onClick={() => openProject({ id: project.id, name: project.name, url: project.url })}
+									>
+										<div className={styles.projectCardTop}>
+											<span className={styles.projectCardName}>{project.name}</span>
+											<span className={`${styles.statePill} ${stateClass(project.state)}`}>
+												{project.state}
+											</span>
+										</div>
+										<span className={styles.projectCardDesc}>{project.description || " "}</span>
+										<div className={styles.progressTrack}>
+											<div className={styles.progressFill} style={{ width: `${project.progress}%` }} />
+										</div>
+										<div className={styles.projectCardMeta}>
+											<span>
+												{[project.teamKeys.join(", "), project.leadName].filter(Boolean).join(" · ") || " "}
+											</span>
+											<span>{project.progress}%</span>
+										</div>
+									</button>
+								))}
+
+								{projectQuery.trim() === "" && (
+									<button
+										type="button"
+										className={styles.projectCard}
+										data-linear-project={t("noProjectIssues")}
+										onClick={() => openProject({ id: "__none__", name: t("noProjectIssues"), url: "" })}
+									>
+										<div className={styles.projectCardTop}>
+											<span className={styles.projectCardName}>{t("noProjectIssues")}</span>
+										</div>
+										<span className={styles.projectCardDesc}>{t("noProjectBody")}</span>
+									</button>
+								)}
+							</div>
+						)}
+					</>
 				)}
 			</div>
 		);
@@ -904,11 +1218,23 @@ function BoardScreen({
 								<span className={styles.branchCode}>⎇ {linksByIssueId.get(selected.id)?.branch}</span> ·{" "}
 								<span className={styles.metaText}>{linksByIssueId.get(selected.id)?.folder}</span>
 							</span>
-							{work !== undefined && (
-								<Button hierarchy="tertiary" density="compact" onClick={() => handleUnlink(selected.id)}>
-									{t("unlink")}
+							<div className={styles.actionsRow}>
+								<Button
+									hierarchy="secondary"
+									density="compact"
+									onClick={() => {
+										const linked = linksByIssueId.get(selected.id);
+										if (linked !== undefined) handleStartSessionOnly(selected, linked.folder);
+									}}
+								>
+									{t("startWorkSession")}
 								</Button>
-							)}
+								{work !== undefined && (
+									<Button hierarchy="tertiary" density="compact" onClick={() => handleUnlink(selected.id)}>
+										{t("unlink")}
+									</Button>
+								)}
+							</div>
 						</div>
 					)}
 
@@ -1078,6 +1404,32 @@ function BoardScreen({
 						>
 							{t("modeWorktree")}
 						</button>
+					</div>
+
+					<div className={styles.field}>
+						<span className={styles.fieldLabel}>{t("targetWorkspaceLabel")}</span>
+						<div className={styles.pills}>
+							{availablePlaces.length === 0 ? (
+								<button
+									type="button"
+									className={`${styles.pill} ${styles.pillActive}`}
+									onClick={() => setTargetWorkspaceId(railRoot)}
+								>
+									{t("globalWorkspace")}
+								</button>
+							) : (
+								availablePlaces.map((p) => (
+									<button
+										key={p.workspace}
+										type="button"
+										className={`${styles.pill} ${targetWorkspaceId === p.workspace ? styles.pillActive : ""}`}
+										onClick={() => setTargetWorkspaceId(p.workspace)}
+									>
+										{p.workspace === railRoot ? t("globalWorkspace") : p.name}
+									</button>
+								))
+							)}
+						</div>
 					</div>
 
 					<div className={styles.actionsRow}>

@@ -1,5 +1,5 @@
 // Pure helpers for Linear's GraphQL API and safe git branch names.
-import type { IssueScope, LinearIssue, LinearProject } from "./contract.ts";
+import type { IssueScope, LinearCycle, LinearIssue, LinearProject } from "./contract.ts";
 
 const LINEAR_API_URL = "https://api.linear.app/graphql";
 
@@ -169,10 +169,96 @@ export async function fetchLinearProjects(apiKey: string): Promise<LinearProject
 	);
 }
 
+type RawLinearCycle = {
+	id: string;
+	name?: string | null;
+	number: number;
+	startsAt: string;
+	endsAt: string;
+	progress?: number | null;
+	isActive?: boolean | null;
+	isFuture?: boolean | null;
+	isPast?: boolean | null;
+	team?: { key?: string | null; name?: string | null } | null;
+};
+
+const LIST_CYCLES_QUERY = `
+query ListLinearCycles($first: Int!) {
+  cycles(first: $first, orderBy: createdAt) {
+    nodes {
+      id
+      name
+      number
+      startsAt
+      endsAt
+      progress
+      isActive
+      isFuture
+      isPast
+      team { key name }
+    }
+  }
+}
+`;
+
+/** Fetches active, upcoming, and recent Linear cycles (active first). */
+export async function fetchLinearCycles(apiKey: string): Promise<LinearCycle[]> {
+	const trimmedKey = apiKey.trim();
+	if (trimmedKey === "") throw new Error("Linear API key is not configured.");
+
+	const response = await fetch(LINEAR_API_URL, {
+		method: "POST",
+		headers: {
+			"Content-Type": "application/json",
+			Authorization: trimmedKey,
+		},
+		body: JSON.stringify({
+			query: LIST_CYCLES_QUERY,
+			variables: { first: 50 },
+		}),
+	});
+
+	if (!response.ok) {
+		throw new Error(`Linear API returned HTTP ${response.status}.`);
+	}
+
+	const payload = (await response.json()) as {
+		data?: { cycles?: { nodes?: RawLinearCycle[] } };
+		errors?: Array<{ message?: string }>;
+	};
+	if (payload.errors && payload.errors.length > 0) {
+		throw new Error(payload.errors[0]?.message ?? "Linear API error.");
+	}
+
+	const nodes = payload.data?.cycles?.nodes ?? [];
+	const cycles = nodes.map(
+		(node): LinearCycle => ({
+			id: node.id,
+			name: (node.name ?? "").trim() || `Cycle ${node.number}`,
+			number: node.number,
+			startsAt: node.startsAt,
+			endsAt: node.endsAt,
+			progress: Math.round((node.progress ?? 0) * 100),
+			teamKey: node.team?.key ?? "",
+			teamName: node.team?.name ?? "",
+			isActive: node.isActive === true,
+			isFuture: node.isFuture === true,
+			isPast: node.isPast === true,
+		}),
+	);
+
+	return cycles.sort((a, b) => {
+		const rank = (c: LinearCycle) => (c.isActive ? 0 : c.isFuture ? 1 : 2);
+		const diff = rank(a) - rank(b);
+		if (diff !== 0) return diff;
+		return b.startsAt.localeCompare(a.startsAt);
+	});
+}
+
 /** Fetches active issues from Linear's GraphQL API, paginating through all pages up to MAX_ISSUES. */
 export async function fetchLinearIssues(
 	apiKey: string,
-	options: { scope?: IssueScope; query?: string; projectId?: string } = {},
+	options: { scope?: IssueScope; query?: string; projectId?: string; cycleId?: string } = {},
 ): Promise<LinearIssue[]> {
 	const trimmedKey = apiKey.trim();
 	if (trimmedKey === "") throw new Error("Linear API key is not configured.");
@@ -187,6 +273,9 @@ export async function fetchLinearIssues(
 		filter.project = { null: true };
 	} else if (options.projectId !== undefined && options.projectId.trim() !== "") {
 		filter.project = { id: { eq: options.projectId.trim() } };
+	}
+	if (options.cycleId !== undefined && options.cycleId.trim() !== "") {
+		filter.cycle = { id: { eq: options.cycleId.trim() } };
 	}
 
 	const nodes: RawLinearIssue[] = [];

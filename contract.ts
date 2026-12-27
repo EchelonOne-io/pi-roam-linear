@@ -36,6 +36,22 @@ export const LinearProject = obj({
 });
 export type LinearProject = Static<typeof LinearProject>;
 
+/** A Linear cycle returned to the page. */
+export const LinearCycle = obj({
+	id: str(),
+	name: str(),
+	number: int(),
+	startsAt: str(),
+	endsAt: str(),
+	progress: int(),
+	teamKey: str(),
+	teamName: str(),
+	isActive: bool(),
+	isFuture: bool(),
+	isPast: bool(),
+});
+export type LinearCycle = Static<typeof LinearCycle>;
+
 /** A Linear issue returned to the page. */
 export const LinearIssue = obj({
 	id: str(),
@@ -150,12 +166,15 @@ export const BoardKind = linearIssuesPlugin.thing("board", {
 		setDefaultFolder: method(obj({ folder: str({ max: 2000 }) }), nul()),
 		/** Lists Linear projects so issues are fetched on demand per selected project. */
 		listProjects: method(undefined, arr(LinearProject)),
+		/** Lists Linear cycles so workspaces using cycles can browse and expand them. */
+		listCycles: method(undefined, arr(LinearCycle)),
 		/** Fetches active Linear issues using the saved API key. */
 		listIssues: method(
 			obj({
 				scope: opt(IssueScope),
 				query: opt(str({ max: 200 })),
 				projectId: opt(str({ max: 200 })),
+				cycleId: opt(str({ max: 200 })),
 			}),
 			arr(LinearIssue),
 		),
@@ -180,7 +199,16 @@ export const BoardKind = linearIssuesPlugin.thing("board", {
 	ticks: {
 		read: {
 			label: messages.message("tickRead"),
-			gives: ["configured", "defaultFolder", "links", "listProjects", "listIssues", "listFolders", "getRepoInfo"],
+			gives: [
+				"configured",
+				"defaultFolder",
+				"links",
+				"listProjects",
+				"listCycles",
+				"listIssues",
+				"listFolders",
+				"getRepoInfo",
+			],
 			atLeast: viewer,
 		},
 		work: {

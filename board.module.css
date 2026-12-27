@@ -56,6 +56,94 @@
 	gap: 8px;
 }
 
+.tabs {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+	padding-bottom: 0;
+}
+
+.tab {
+	appearance: none;
+	border: none;
+	border-bottom: 2px solid transparent;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	font-size: 13px;
+	font-weight: 500;
+	padding: 8px 12px;
+	cursor: pointer;
+	opacity: 0.68;
+	margin-bottom: -1px;
+	transition:
+		opacity 120ms ease,
+		border-color 120ms ease;
+}
+
+.tab:hover {
+	opacity: 1;
+}
+
+.tabActive {
+	opacity: 1;
+	font-weight: 600;
+	border-bottom-color: #5e6ad2;
+}
+
+.cycleList {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.cycleCard {
+	border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+	border-radius: 12px;
+	overflow: hidden;
+	background: color-mix(in srgb, currentColor 2%, transparent);
+}
+
+.cycleHeader {
+	appearance: none;
+	border: none;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	width: 100%;
+	padding: 12px 14px;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	cursor: pointer;
+	text-align: left;
+}
+
+.cycleHeader:hover {
+	background: color-mix(in srgb, currentColor 4%, transparent);
+}
+
+.cycleHeaderTop {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+}
+
+.cycleHeaderLeft {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+
+.cycleBody {
+	border-top: 1px solid color-mix(in srgb, currentColor 8%, transparent);
+	display: flex;
+	flex-direction: column;
+}
+
 .toolbar {
 	display: flex;
 	flex-direction: column;
