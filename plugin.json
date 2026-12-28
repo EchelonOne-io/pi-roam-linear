@@ -1,7 +1,8 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "brandon.linear-issues",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"title": "Linear Issues",
-	"description": "Browse Linear issues inside Pi Roam, pick one, create a git branch for it in a project, and start a session ready to work."
+	"description": "Browse Linear issues inside Pi Roam, pick one, create a git branch for it in a project, and start a session ready to work.",
+	"requires": ["pi.chrome"]
 }

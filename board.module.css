@@ -486,6 +486,11 @@
 	color: #16a34a;
 }
 
+.stateCanceled {
+	background: color-mix(in srgb, #ef4444 16%, transparent);
+	color: #ef4444;
+}
+
 .labelChip {
 	display: inline-flex;
 	align-items: center;
@@ -811,6 +816,51 @@
 	border-bottom: 1px solid color-mix(in srgb, currentColor 8%, transparent);
 }
 
+.linkedStatePill {
+	margin-left: auto;
+	flex-shrink: 0;
+}
+
+.completedLinksSection {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.completedLinksBar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.completedLinksToggle {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 4px 8px;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	color: inherit;
+	opacity: 0.7;
+	font-size: 12px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.completedLinksToggle:hover {
+	opacity: 1;
+	background: color-mix(in srgb, currentColor 6%, transparent);
+}
+
+.completedLinksList {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	opacity: 0.85;
+}
+
 .linkedCardBody {
 	display: flex;
 	flex-direction: column;
@@ -939,4 +989,49 @@
 	.formGrid {
 		grid-template-columns: 1fr;
 	}
+}
+
+.titleBarTrigger {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.32rem;
+	block-size: 1.75rem;
+	padding-inline: 0.45rem;
+	border-radius: 6px;
+	border: none;
+	background: transparent;
+	color: var(--semantic-color-text-secondary);
+	text-decoration: none;
+	font-size: 0.75rem;
+	font-weight: 600;
+	line-height: 1;
+	cursor: pointer;
+	white-space: nowrap;
+	transition:
+		background-color 120ms ease,
+		color 120ms ease;
+}
+
+.titleBarTrigger:hover {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	color: var(--semantic-color-text-primary);
+}
+
+.titleBarTrigger:focus-visible {
+	outline: 2px solid var(--semantic-color-border-focus, #5b8ff9);
+	outline-offset: 1px;
+}
+
+.titleBarTrigger:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+.linearIcon {
+	flex: none;
+	inline-size: 15px;
+	block-size: 15px;
+	display: block;
 }

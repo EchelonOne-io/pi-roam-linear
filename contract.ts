@@ -71,6 +71,14 @@ export const LinearIssue = obj({
 });
 export type LinearIssue = Static<typeof LinearIssue>;
 
+/** Lightweight live Linear state summary for a linked issue. */
+export const IssueStateSummary = obj({
+	issueId: str(),
+	stateName: str(),
+	stateType: str(),
+});
+export type IssueStateSummary = Static<typeof IssueStateSummary>;
+
 /** Issue filter scope. */
 export const IssueScope = union([lit("assigned"), lit("all")]);
 export type IssueScope = Static<typeof IssueScope>;
@@ -189,6 +197,8 @@ export const BoardKind = linearIssuesPlugin.thing("board", {
 			}),
 			arr(LinearIssue),
 		),
+		/** Fetches live Linear workflow state for a batch of issue IDs (used on linked branch cards). */
+		listIssueStates: method(obj({ issueIds: arr(str({ min: 1, max: 200 })) }), arr(IssueStateSummary)),
 		/** Lists subfolders of a directory so people can browse and pick a git repository. */
 		listFolders: method(obj({ path: opt(str({ max: 2000 })) }), DirectoryListing),
 		/** Inspects a repository folder (current branch, uncommitted changes, local branches). */
@@ -228,6 +238,7 @@ export const BoardKind = linearIssuesPlugin.thing("board", {
 				"listProjects",
 				"listCycles",
 				"listIssues",
+				"listIssueStates",
 				"listFolders",
 				"getRepoInfo",
 			],

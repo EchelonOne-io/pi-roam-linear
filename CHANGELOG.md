@@ -1,3 +1,15 @@
+## [0.3.0]
+
+### Added
+
+- Top-right Linear icon button in the title bar next to the user menu.
+- Live Linear workflow status pills on linked issue cards (and Refresh updates them).
+- Auto-collapse completed and canceled linked cards into a `Completed (N)` toggle with a **Clear completed** action.
+
+### Fixed
+
+- `Open Linear Issues` now appears in `Cmd+K` from any screen, not only inside a session pane.
+
 ## [0.2.0]
 
 ### Added

@@ -4,7 +4,7 @@ import { arr, bool, defineFacet, str } from "@earendil-works/pi-roam/v1";
 import { thingServer } from "@earendil-works/pi-roam/v1/server";
 import { BoardKind, IssueLink, IssueSession } from "./contract.ts";
 import { createGitBranch, inspectGitRepo, listDirectoryFolders } from "./git.ts";
-import { fetchLinearCycles, fetchLinearIssues, fetchLinearProjects } from "./linear-api.ts";
+import { fetchLinearCycles, fetchLinearIssues, fetchLinearIssueStates, fetchLinearProjects } from "./linear-api.ts";
 import { linearIssuesPlugin } from "./plugin.ts";
 
 /** Linear personal API key stored per board (server-only, never sent to the browser). */
@@ -77,6 +77,7 @@ export default defineFacet((host) => {
 						...(projectId === undefined ? {} : { projectId }),
 						...(cycleId === undefined ? {} : { cycleId }),
 					}),
+				listIssueStates: ({ issueIds }) => fetchLinearIssueStates(apiKey.value.value, issueIds),
 				listFolders: async ({ path: dirPath }) => listDirectoryFolders(dirPath),
 				getRepoInfo: ({ folder }) => inspectGitRepo(folder),
 				createBranch: async ({ folder, branch, mode, baseBranch, issue }, ctx) => {

@@ -13,10 +13,10 @@ import {
 import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
-	AddIcon,
 	type Command,
 	command,
 	ErrorLine,
+	pageHold,
 	type ThingViewProps,
 	thingPage,
 	useAction,
@@ -30,6 +30,7 @@ import {
 	useWorkspace,
 	plugin as webPlugin,
 } from "@earendil-works/pi-roam/v1/web";
+import { TitleBarItem } from "@earendil-works/pi-roam/v1/web/chrome";
 import { SessionParts, type SideCommandsProps, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import styles from "./board.module.css";
@@ -56,15 +57,25 @@ type SortMode = "priority" | "updated" | "id";
 type ActiveProject = { readonly id: string; readonly name: string; readonly url: string };
 
 const linearIssuesWeb = webPlugin("brandon.linear-issues");
+const LINEAR_TOP_RIGHT_ITEM_ID = linearIssuesWeb.id("top-right");
+
+/** Crisp Linear mark using currentColor so it adapts to every Pi Roam theme. */
+function LinearIcon({ className }: { readonly className?: string }) {
+	return (
+		<svg aria-hidden="true" className={className ?? styles.linearIcon} fill="currentColor" viewBox="0 0 100 100">
+			<path d="M1.22541 61.5228c-.2225-.9485.90748-1.5459 1.59638-.857L39.3342 97.1782c.6889.6889.0915 1.8189-.857 1.5964C20.0515 94.4522 5.54779 79.9485 1.22541 61.5228ZM.00189135 46.8891c-.01764375.2833.08887215.5599.28957165.7606L52.3503 99.7085c.2007.2007.4773.3075.7606.2896 2.3692-.1476 4.6938-.46 6.9624-.9259.7645-.157 1.0301-1.0963.4782-1.6481L2.57595 39.4485c-.55186-.5519-1.49117-.2863-1.648174.4782-.465915 2.2686-.77832 4.5932-.92588465 6.9624ZM4.21093 29.7054c-.16649.3738-.08169.8106.20765 1.1l64.77602 64.776c.2894.2894.7262.3742 1.1.2077 1.7861-.7956 3.5171-1.6927 5.1855-2.684.5521-.328.6373-1.0867.1832-1.5407L8.43566 24.3367c-.45409-.4541-1.21271-.3689-1.54074.1832-.99132 1.6684-1.88843 3.3994-2.68399 5.1855ZM12.6587 18.074c-.3701-.3701-.393-.9637-.0443-1.3541C21.7795 6.45931 35.1114 0 49.9519 0 77.5927 0 100 22.4073 100 50.0481c0 14.8405-6.4593 28.1724-16.7199 37.3375-.3903.3487-.984.3258-1.3542-.0443L12.6587 18.074Z" />
+		</svg>
+	);
+}
 
 /** Side panel / tab entry inside any session's `+` menu, right beside the conversation. */
 export const LinearIssuesPaneToken = linearIssuesWeb.sidePart<undefined>("issues");
 
-/** Cmd+K command to open the Linear Issues side tab in the focused session. */
+/** Cmd+K command to open Linear Issues (side pane inside a session, or full board from anywhere else). */
 export const OpenLinearIssues: Command = {
 	id: linearIssuesWeb.id("open"),
 	title: messages.message("openCommand"),
-	icon: AddIcon,
+	icon: LinearIcon,
 };
 
 function LinearIssuesCommands({ open }: SideCommandsProps<undefined>) {
@@ -78,11 +89,66 @@ const DEVICE_FILTER = { kind: ThisDevice } as const;
 const MAKES_SESSION = { makes: SessionWorkspace } as const;
 const ANY_PLACE = {} as const;
 const NO_READ = [] as const;
+const WORKSPACE_INFO = ["info"] as const;
+
+/** Always-mounted page hold: resolves the root workspace ID, then adds the top-right Linear button and page-level Cmd+K handler. */
+function LinearTitleBarHold() {
+	const piHold = useWorkspace(PI_WORKSPACE, WORKSPACE_INFO);
+	const pi = piHold.kind === "ready" && piHold.held.data.info.present ? piHold.held.data.info.workspace : undefined;
+	return pi === undefined ? null : <LinearTitleBarInPi pi={pi} />;
+}
+
+function LinearTitleBarInPi({ pi }: { readonly pi: WorkspaceId }) {
+	const { t } = useMessages(messages);
+	const navLinks = useLinks();
+	const boards = useThings(pi, BOARD_FILTER);
+	const row = boards.kind === "ready" ? boards.rows[0] : undefined;
+	const boardTarget = useMemo(
+		() =>
+			row === undefined
+				? undefined
+				: ({
+						kind: "thing",
+						workspace: (row.from ?? pi) as WorkspaceId,
+						thing: row.thing,
+					} as const),
+		[row, pi],
+	);
+	const boardHref = boardTarget === undefined ? undefined : navLinks.href(boardTarget);
+
+	// Fallback Cmd+K handler when focus is outside a session view (inside a session, sidePart's handler wins).
+	useCommand(OpenLinearIssues, boardTarget === undefined ? undefined : () => navLinks.open(boardTarget));
+
+	return (
+		<TitleBarItem id={LINEAR_TOP_RIGHT_ITEM_ID}>
+			{boardHref === undefined ? (
+				<button
+					aria-label={t("openCommand")}
+					className={styles.titleBarTrigger}
+					disabled
+					title={t("kindTitle")}
+					type="button"
+				>
+					<LinearIcon />
+				</button>
+			) : (
+				<a
+					aria-label={t("openCommand")}
+					className={styles.titleBarTrigger}
+					href={boardHref}
+					title={t("openCommand")}
+				>
+					<LinearIcon />
+				</a>
+			)}
+		</TitleBarItem>
+	);
+}
 
 export default defineFacet((_host, self) => {
 	thingPage(self, BoardKind, {
 		title: messages.message("kindTitle"),
-		icon: AddIcon,
+		icon: LinearIcon,
 		views: [
 			{
 				id: BoardView,
@@ -97,13 +163,14 @@ export default defineFacet((_host, self) => {
 		sidePart({
 			token: LinearIssuesPaneToken,
 			title: messages.message("kindTitle"),
-			icon: AddIcon,
+			icon: LinearIcon,
 			component: LinearIssuesSidePane,
 			commands: LinearIssuesCommands,
 			keepMounted: true,
 		}),
 	]);
 	command(self, OpenLinearIssues);
+	pageHold(self, LinearTitleBarHold);
 	self.contribute(Translations, messages.translations);
 });
 
@@ -182,6 +249,7 @@ function stateClass(stateType: string): string {
 	const kind = stateType.toLowerCase();
 	if (kind === "started") return styles.stateStarted ?? "";
 	if (kind === "completed") return styles.stateCompleted ?? "";
+	if (kind === "canceled" || kind === "cancelled") return styles.stateCanceled ?? "";
 	if (kind === "backlog" || kind === "triage" || kind === "planned") return styles.stateBacklog ?? "";
 	return styles.stateUnstarted ?? "";
 }
@@ -368,6 +436,37 @@ function BoardScreen({
 			});
 	};
 
+	const [linkedStates, setLinkedStates] = useState<
+		Readonly<Record<string, { readonly stateName: string; readonly stateType: string }>>
+	>({});
+	const [showCompletedLinks, setShowCompletedLinks] = useState(false);
+	const visibleLinkedIdsKey = useMemo(
+		() =>
+			links
+				.slice(0, 50)
+				.map((l) => l.issueId)
+				.join(","),
+		[links],
+	);
+
+	const loadLinkedStates = useCallback(async () => {
+		if (!configured || read === undefined || visibleLinkedIdsKey === "") return;
+		const issueIds = visibleLinkedIdsKey.split(",").filter((id) => id.length > 0);
+		if (issueIds.length === 0) return;
+		try {
+			const states = await read.listIssueStates({ issueIds }, BACKGROUND_CONTEXT);
+			setLinkedStates((prev) => {
+				const next: Record<string, { readonly stateName: string; readonly stateType: string }> = { ...prev };
+				for (const item of states) {
+					next[item.issueId] = { stateName: item.stateName, stateType: item.stateType };
+				}
+				return next;
+			});
+		} catch {
+			// Best-effort badge refresh; avoid disrupting the project list if Linear is briefly unreachable.
+		}
+	}, [configured, read, visibleLinkedIdsKey]);
+
 	const loadProjects = useCallback(async () => {
 		if (!configured || read === undefined) return;
 		setLoadingProjects(true);
@@ -405,6 +504,12 @@ function BoardScreen({
 			void loadCycles();
 		}
 	}, [configured, loadProjects, loadCycles]);
+
+	useEffect(() => {
+		if (configured && visibleLinkedIdsKey !== "") {
+			void loadLinkedStates();
+		}
+	}, [configured, visibleLinkedIdsKey, loadLinkedStates]);
 
 	useEffect(() => {
 		if (configured && activeProject !== null) {
@@ -1008,6 +1113,7 @@ function BoardScreen({
 							onClick={() => {
 								void loadProjects();
 								void loadCycles();
+								void loadLinkedStates();
 							}}
 						>
 							{t("refresh")}
@@ -1176,93 +1282,144 @@ function BoardScreen({
 
 						<ErrorLine text={loadError ?? action.error} />
 
-						{links.length > 0 && (
-							<div className={styles.list}>
-								{links.slice(0, 8).map((link) => {
-									const issueSessions = getSessionsForIssue(link.issueId, link.identifier);
-									return (
-										<div key={link.issueId} className={styles.linkedRow} data-linked-issue={link.identifier}>
-											<div className={styles.linkedCardHeader}>
-												<span className={styles.identifier}>{link.identifier}</span>
-												<span className={styles.issueTitle}>{link.title}</span>
-											</div>
-											<div className={styles.linkedCardBody}>
-												<div className={styles.linkedFieldRow}>
-													<span className={styles.linkedFieldLabel}>Branch</span>
-													<span className={styles.linkedBadge} title={link.branch}>
-														⎇ {link.branch}
-													</span>
-												</div>
-												{link.projectName && (
-													<div className={styles.linkedFieldRow}>
-														<span className={styles.linkedFieldLabel}>Project</span>
-														<span className={styles.metaText}>{link.projectName}</span>
-													</div>
-												)}
-												<div className={styles.linkedFieldRow}>
-													<span className={styles.linkedFieldLabel}>Repo</span>
-													<span className={styles.branchCode}>{shortPath(link.folder)}</span>
-												</div>
-												{issueSessions.length > 0 && (
-													<div className={styles.linkedFieldRow}>
-														<span className={styles.linkedFieldLabel}>Sessions</span>
-														<div className={styles.pills}>
-															{issueSessions.map((s) =>
-																s.archived ? (
-																	<ArchivedSessionChip
-																		key={s.id}
-																		id={s.id as WorkspaceId}
-																		name={s.name}
-																		parent={s.parent}
-																	/>
-																) : (
-																	<button
-																		key={s.id}
-																		type="button"
-																		className={styles.sessionChip}
-																		onClick={() =>
-																			navLinks.open({
-																				kind: "workspace",
-																				workspace: s.id as WorkspaceId,
-																			})
-																		}
-																	>
-																		💬 {s.name}
-																	</button>
-																),
-															)}
-														</div>
-													</div>
-												)}
-											</div>
-											<div className={styles.linkedRowActions}>
-												<Button
-													hierarchy="secondary"
-													density="compact"
-													onClick={() => handleStartSessionOnly(link, link.folder)}
+						{links.length > 0 && (() => {
+							const isFinished = (issueId: string) => {
+								const kind = linkedStates[issueId]?.stateType.toLowerCase();
+								return kind === "completed" || kind === "canceled" || kind === "cancelled";
+							};
+							const activeLinks = links.filter((link) => !isFinished(link.issueId));
+							const completedLinks = links.filter((link) => isFinished(link.issueId));
+
+							const renderLinkedCard = (link: IssueLink) => {
+								const issueSessions = getSessionsForIssue(link.issueId, link.identifier);
+								const issueState = linkedStates[link.issueId];
+								return (
+									<div key={link.issueId} className={styles.linkedRow} data-linked-issue={link.identifier}>
+										<div className={styles.linkedCardHeader}>
+											<span className={styles.identifier}>{link.identifier}</span>
+											<span className={styles.issueTitle}>{link.title}</span>
+											{issueState !== undefined && (
+												<span
+													className={`${styles.statePill} ${styles.linkedStatePill} ${stateClass(issueState.stateType)}`}
 												>
-													{t("startWorkSession")}
+													{issueState.stateName}
+												</span>
+											)}
+										</div>
+										<div className={styles.linkedCardBody}>
+											<div className={styles.linkedFieldRow}>
+												<span className={styles.linkedFieldLabel}>Branch</span>
+												<span className={styles.linkedBadge} title={link.branch}>
+													⎇ {link.branch}
+												</span>
+											</div>
+											{link.projectName && (
+												<div className={styles.linkedFieldRow}>
+													<span className={styles.linkedFieldLabel}>Project</span>
+													<span className={styles.metaText}>{link.projectName}</span>
+												</div>
+											)}
+											<div className={styles.linkedFieldRow}>
+												<span className={styles.linkedFieldLabel}>Repo</span>
+												<span className={styles.branchCode}>{shortPath(link.folder)}</span>
+											</div>
+											{issueSessions.length > 0 && (
+												<div className={styles.linkedFieldRow}>
+													<span className={styles.linkedFieldLabel}>Sessions</span>
+													<div className={styles.pills}>
+														{issueSessions.map((s) =>
+															s.archived ? (
+																<ArchivedSessionChip
+																	key={s.id}
+																	id={s.id as WorkspaceId}
+																	name={s.name}
+																	parent={s.parent}
+																/>
+															) : (
+																<button
+																	key={s.id}
+																	type="button"
+																	className={styles.sessionChip}
+																	onClick={() =>
+																		navLinks.open({
+																			kind: "workspace",
+																			workspace: s.id as WorkspaceId,
+																		})
+																	}
+																>
+																	💬 {s.name}
+																</button>
+															),
+														)}
+													</div>
+												</div>
+											)}
+										</div>
+										<div className={styles.linkedRowActions}>
+											<Button
+												hierarchy="secondary"
+												density="compact"
+												onClick={() => handleStartSessionOnly(link, link.folder)}
+											>
+												{t("startWorkSession")}
+											</Button>
+											{link.url && (
+												<Link href={link.url} target="_blank" rel="noreferrer">
+													Linear ↗
+												</Link>
+											)}
+											{work !== undefined && (
+												<Button
+													hierarchy="tertiary"
+													density="compact"
+													onClick={() => handleUnlink(link.issueId)}
+												>
+													{t("unlink")}
 												</Button>
-												{link.url && (
-													<Link href={link.url} target="_blank" rel="noreferrer">
-														Linear ↗
-													</Link>
-												)}
-												{work !== undefined && (
+											)}
+										</div>
+									</div>
+								);
+							};
+
+							return (
+								<div className={styles.list}>
+									{activeLinks.slice(0, 8).map(renderLinkedCard)}
+									{completedLinks.length > 0 && (
+										<div className={styles.completedLinksSection}>
+											<div className={styles.completedLinksBar}>
+												<button
+													type="button"
+													className={styles.completedLinksToggle}
+													onClick={() => setShowCompletedLinks((open) => !open)}
+												>
+													<span>{showCompletedLinks ? "▾" : "▸"}</span>
+													<span>Completed ({completedLinks.length})</span>
+												</button>
+												{showCompletedLinks && work !== undefined && (
 													<Button
 														hierarchy="tertiary"
 														density="compact"
-														onClick={() => handleUnlink(link.issueId)}
+														onClick={() => {
+															void action.run(async (ctx) => {
+																for (const link of completedLinks) {
+																	await work.unlinkIssue({ issueId: link.issueId }, ctx);
+																}
+															});
+														}}
 													>
-														{t("unlink")}
+														Clear completed
 													</Button>
 												)}
 											</div>
+											{showCompletedLinks && (
+												<div className={styles.completedLinksList}>{completedLinks.map(renderLinkedCard)}</div>
+											)}
 										</div>
-									);
-								})}
-							</div>
-						)}
+									)}
+								</div>
+							);
+						})()}
 
 						{loadingProjects && projects.length === 0 ? (
 							<Text>{t("loadingProjects")}</Text>

@@ -1,5 +1,5 @@
 // Pure helpers for Linear's GraphQL API and safe git branch names.
-import type { IssueScope, LinearCycle, LinearIssue, LinearProject } from "./contract.ts";
+import type { IssueScope, IssueStateSummary, LinearCycle, LinearIssue, LinearProject } from "./contract.ts";
 
 const LINEAR_API_URL = "https://api.linear.app/graphql";
 
@@ -351,4 +351,63 @@ export async function fetchLinearIssues(
 				issue.projectName.toLowerCase().includes(normalizedQuery)
 			);
 		});
+}
+
+const LIST_ISSUE_STATES_QUERY = `
+query ListLinearIssueStates($ids: [ID!]!) {
+  issues(first: 100, filter: { id: { in: $ids } }) {
+    nodes {
+      id
+      state { name type }
+    }
+  }
+}
+`;
+
+/** Fetches the current Linear workflow state for a list of issue IDs in a single request. */
+export async function fetchLinearIssueStates(
+	apiKey: string,
+	issueIds: readonly string[],
+): Promise<IssueStateSummary[]> {
+	const trimmedKey = apiKey.trim();
+	if (trimmedKey === "") throw new Error("Linear API key is not configured.");
+	const uniqueIds = Array.from(new Set(issueIds.map((id) => id.trim()).filter((id) => id.length > 0))).slice(0, 100);
+	if (uniqueIds.length === 0) return [];
+
+	const response = await fetch(LINEAR_API_URL, {
+		method: "POST",
+		headers: {
+			"Content-Type": "application/json",
+			Authorization: trimmedKey,
+		},
+		body: JSON.stringify({
+			query: LIST_ISSUE_STATES_QUERY,
+			variables: { ids: uniqueIds },
+		}),
+	});
+
+	if (!response.ok) {
+		throw new Error(`Linear API returned HTTP ${response.status}.`);
+	}
+
+	const payload = (await response.json()) as {
+		data?: {
+			issues?: {
+				nodes?: Array<{
+					id: string;
+					state?: { name?: string | null; type?: string | null } | null;
+				}>;
+			};
+		};
+		errors?: Array<{ message?: string }>;
+	};
+	if (payload.errors && payload.errors.length > 0) {
+		throw new Error(payload.errors[0]?.message ?? "Linear API error.");
+	}
+
+	return (payload.data?.issues?.nodes ?? []).map((node) => ({
+		issueId: node.id,
+		stateName: node.state?.name ?? "Unknown",
+		stateType: node.state?.type ?? "unstarted",
+	}));
 }
