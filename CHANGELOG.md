@@ -2,6 +2,8 @@
 
 ### Added
 
+- Link sessions to Linear issues with live names, archive restore, and updated card layout.
+- Cycles tab, auto-open sessions in project, and `Cmd+K` command.
 - Inline folder browser for choosing project directories.
 - Markdown rendering for Linear issue descriptions.
 - Default code folder setting.
