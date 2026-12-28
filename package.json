@@ -1,6 +1,6 @@
 {
 	"name": "brandon-linear-issues",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "Browse Linear issues inside Pi Roam, pick one, create a git branch for it in a project, and start a session ready to work.",
 	"keywords": [
 		"pi-roam-plugin"
