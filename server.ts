@@ -2,7 +2,7 @@
 // fetches issues from Linear's GraphQL API, inspects git repos, and creates git branches/worktrees.
 import { arr, bool, defineFacet, str } from "@earendil-works/pi-roam/v1";
 import { thingServer } from "@earendil-works/pi-roam/v1/server";
-import { BoardKind, IssueLink } from "./contract.ts";
+import { BoardKind, IssueLink, IssueSession } from "./contract.ts";
 import { createGitBranch, inspectGitRepo, listDirectoryFolders } from "./git.ts";
 import { fetchLinearCycles, fetchLinearIssues, fetchLinearProjects } from "./linear-api.ts";
 import { linearIssuesPlugin } from "./plugin.ts";
@@ -31,18 +31,27 @@ const IssueLinks = linearIssuesPlugin.thingValue(BoardKind, "issue-links", {
 	empty: [],
 });
 
+/** Saved Pi Roam sessions started for Linear issues. */
+const IssueSessions = linearIssuesPlugin.thingValue(BoardKind, "issue-sessions", {
+	version: 1,
+	schema: arr(IssueSession),
+	empty: [],
+});
+
 export default defineFacet((host) => {
 	thingServer(host, BoardKind, {
-		values: [ApiKey, Configured, DefaultFolder, IssueLinks],
+		values: [ApiKey, Configured, DefaultFolder, IssueLinks, IssueSessions],
 		implement: ({ thing, self }) => {
 			const apiKey = ApiKey.at(self, thing);
 			const configured = Configured.at(self, thing);
 			const defaultFolder = DefaultFolder.at(self, thing);
 			const issueLinks = IssueLinks.at(self, thing);
+			const issueSessions = IssueSessions.at(self, thing);
 			return {
 				configured: () => configured.value,
 				defaultFolder: () => defaultFolder.value,
 				links: () => issueLinks.value,
+				sessions: () => issueSessions.value,
 				setApiKey: async ({ apiKey: nextKey }, ctx) => {
 					const trimmed = nextKey.trim();
 					if (trimmed.length === 0) throw new Error("API key cannot be empty.");
@@ -98,6 +107,20 @@ export default defineFacet((host) => {
 				},
 				unlinkIssue: async ({ issueId }, ctx) => {
 					await issueLinks.update((current) => current.filter((item) => item.issueId !== issueId), ctx);
+					return null;
+				},
+				linkSession: async ({ issueId, sessionId, name, workspace }, ctx) => {
+					const entry: IssueSession = {
+						issueId,
+						sessionId,
+						name,
+						workspace,
+						createdAt: Date.now(),
+					};
+					await issueSessions.update(
+						(current) => [entry, ...current.filter((item) => item.sessionId !== sessionId)],
+						ctx,
+					);
 					return null;
 				},
 			};

@@ -125,6 +125,16 @@ export const RepoInfo = obj({
 });
 export type RepoInfo = Static<typeof RepoInfo>;
 
+/** A Pi Roam session linked to a Linear issue. */
+export const IssueSession = obj({
+	issueId: str(),
+	sessionId: str(),
+	name: str(),
+	workspace: str(),
+	createdAt: int(),
+});
+export type IssueSession = Static<typeof IssueSession>;
+
 /** Persistent link between a Linear issue and its git branch/worktree. */
 export const IssueLink = obj({
 	issueId: str(),
@@ -156,6 +166,7 @@ export const BoardKind = linearIssuesPlugin.thing("board", {
 		configured: bool(),
 		defaultFolder: str(),
 		links: arr(IssueLink),
+		sessions: arr(IssueSession),
 	},
 	methods: {
 		/** Saves a Linear personal API key on the server (never exposed to the page). */
@@ -195,6 +206,16 @@ export const BoardKind = linearIssuesPlugin.thing("board", {
 		),
 		/** Removes a saved link between a Linear issue and a branch. */
 		unlinkIssue: method(obj({ issueId: str({ min: 1, max: 200 }) }), nul()),
+		/** Records a Pi Roam session started for a Linear issue so people can jump back to it. */
+		linkSession: method(
+			obj({
+				issueId: str({ min: 1, max: 200 }),
+				sessionId: str({ min: 1, max: 200 }),
+				name: str({ max: 200 }),
+				workspace: str({ max: 200 }),
+			}),
+			nul(),
+		),
 	},
 	ticks: {
 		read: {
@@ -203,6 +224,7 @@ export const BoardKind = linearIssuesPlugin.thing("board", {
 				"configured",
 				"defaultFolder",
 				"links",
+				"sessions",
 				"listProjects",
 				"listCycles",
 				"listIssues",
@@ -213,7 +235,7 @@ export const BoardKind = linearIssuesPlugin.thing("board", {
 		},
 		work: {
 			label: messages.message("tickWork"),
-			gives: ["read", "createBranch", "unlinkIssue"],
+			gives: ["read", "createBranch", "unlinkIssue", "linkSession"],
 			atLeast: participant,
 		},
 		configure: {

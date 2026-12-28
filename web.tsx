@@ -20,6 +20,7 @@ import {
 	type ThingViewProps,
 	thingPage,
 	useAction,
+	useArchived,
 	useCommand,
 	useHeld,
 	useLinks,
@@ -30,7 +31,7 @@ import {
 	plugin as webPlugin,
 } from "@earendil-works/pi-roam/v1/web";
 import { SessionParts, type SideCommandsProps, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import styles from "./board.module.css";
 import {
 	BoardKind,
@@ -40,6 +41,7 @@ import {
 	type DirectoryListing,
 	type IssueLink,
 	type IssueScope,
+	type IssueSession,
 	type LinearCycle,
 	type LinearIssue,
 	type LinearProject,
@@ -71,9 +73,10 @@ function LinearIssuesCommands({ open }: SideCommandsProps<undefined>) {
 }
 
 const BOARD_FILTER = { kind: BoardKind } as const;
-const BOARD_READ = ["configured", "defaultFolder", "links"] as const;
+const BOARD_READ = ["configured", "defaultFolder", "links", "sessions"] as const;
 const DEVICE_FILTER = { kind: ThisDevice } as const;
 const MAKES_SESSION = { makes: SessionWorkspace } as const;
+const ANY_PLACE = {} as const;
 const NO_READ = [] as const;
 
 export default defineFacet((_host, self) => {
@@ -86,7 +89,7 @@ export default defineFacet((_host, self) => {
 				title: messages.message("view"),
 				area: "main",
 				component: BoardScreen,
-				read: ["configured", "defaultFolder", "links"],
+				read: ["configured", "defaultFolder", "links", "sessions"],
 			},
 		],
 	});
@@ -187,6 +190,51 @@ function priorityRank(priority: number): number {
 	return priority === 0 ? 5 : priority;
 }
 
+function shortPath(p: string): string {
+	return p.replace(/^\/Users\/[^/]+/, "~").replace(/^\/home\/[^/]+/, "~");
+}
+
+function ArchivedSessionChip({
+	id,
+	name,
+	parent,
+}: {
+	readonly id: WorkspaceId;
+	readonly name: string;
+	readonly parent: WorkspaceId | undefined;
+}) {
+	const navLinks = useLinks();
+	const parentHeld = useWorkspace(parent, NO_READ);
+	const held = parentHeld.kind === "ready" ? parentHeld.held : undefined;
+	const move = held?.can.move;
+	const action = useAction(held);
+
+	if (move === undefined) {
+		return (
+			<span className={styles.sessionChipArchived} title="Archived or unavailable">
+				Archived · {name}
+			</span>
+		);
+	}
+
+	return (
+		<button
+			type="button"
+			className={styles.sessionChipArchived}
+			disabled={action.pending}
+			title="Archived session — click to restore & open"
+			onClick={() =>
+				void action.run(async (ctx) => {
+					await move.archiveWorkspace({ workspace: id, archived: false }, ctx);
+					navLinks.open({ kind: "workspace", workspace: id });
+				})
+			}
+		>
+			Archived · {name}
+		</button>
+	);
+}
+
 function formatCycleDate(iso: string): string {
 	const d = new Date(iso);
 	if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
@@ -196,8 +244,8 @@ function formatCycleDate(iso: string): string {
 function BoardScreen({
 	held,
 	workspace,
-}: Pick<ThingViewProps<typeof BoardKind, ["configured", "defaultFolder", "links"]>, "held" | "workspace">) {
-	const { configured, defaultFolder, links } = held.data;
+}: Pick<ThingViewProps<typeof BoardKind, ["configured", "defaultFolder", "links", "sessions"]>, "held" | "workspace">) {
+	const { configured, defaultFolder, links, sessions } = held.data;
 	const read = held.can.read;
 	const work = held.can.work;
 	const configure = held.can.configure;
@@ -205,10 +253,25 @@ function BoardScreen({
 	const navLinks = useLinks();
 	const railRoot = PI_WORKSPACE;
 	const rolePlaces = useRolePlaces(railRoot, MAKES_SESSION);
+	const allPlaces = useRolePlaces(railRoot, ANY_PLACE);
+	const archivedPlaces = useArchived(railRoot);
 	const availablePlaces = useMemo(() => {
 		if (rolePlaces.kind !== "ready") return [];
 		return rolePlaces.rows;
 	}, [rolePlaces]);
+	const allSessions = useMemo(() => {
+		if (allPlaces.kind !== "ready") return [];
+		return allPlaces.rows.filter((p) => p.kind === SessionWorkspace.name);
+	}, [allPlaces]);
+	const archivedById = useMemo(() => {
+		const map = new Map<string, { readonly name: string; readonly parent: WorkspaceId }>();
+		if (archivedPlaces.kind === "ready") {
+			for (const row of archivedPlaces.rows) {
+				map.set(row.workspace, { name: row.name, parent: row.parent });
+			}
+		}
+		return map;
+	}, [archivedPlaces]);
 	const [targetWorkspaceId, setTargetWorkspaceId] = useState<WorkspaceId>(PI_WORKSPACE);
 	const placeHeld = useWorkspace(targetWorkspaceId, NO_READ);
 	const devices = useThings(targetWorkspaceId, DEVICE_FILTER);
@@ -436,6 +499,98 @@ function BoardScreen({
 		return map;
 	}, [links]);
 
+	const sessionsByIssueId = useMemo(() => {
+		const map = new Map<string, IssueSession[]>();
+		for (const s of sessions) {
+			const existing = map.get(s.issueId);
+			if (existing === undefined) map.set(s.issueId, [s]);
+			else existing.push(s);
+		}
+		return map;
+	}, [sessions]);
+
+	const getSessionsForIssue = useCallback(
+		(
+			issueId: string,
+			identifier: string,
+		): Array<{ id: string; name: string; archived: boolean; parent: WorkspaceId | undefined }> => {
+			const seen = new Set<string>();
+			const liveById = new Map(allSessions.map((ws) => [ws.workspace as string, ws.name]));
+			const result: Array<{ id: string; name: string; archived: boolean; parent: WorkspaceId | undefined }> = [];
+			const liveReady = allPlaces.kind === "ready";
+			const archivedReady = archivedPlaces.kind === "ready";
+			for (const s of sessionsByIssueId.get(issueId) ?? []) {
+				if (!seen.has(s.sessionId)) {
+					seen.add(s.sessionId);
+					const liveName = liveById.get(s.sessionId);
+					if (liveName !== undefined) {
+						result.push({ id: s.sessionId, name: liveName, archived: false, parent: undefined });
+					} else {
+						const archivedInfo = archivedById.get(s.sessionId);
+						if (archivedInfo !== undefined) {
+							result.push({
+								id: s.sessionId,
+								name: archivedInfo.name,
+								archived: true,
+								parent: archivedInfo.parent,
+							});
+						} else if (liveReady && archivedReady) {
+						} else {
+							result.push({
+								id: s.sessionId,
+								name: s.name,
+								archived: false,
+								parent: undefined,
+							});
+						}
+					}
+				}
+			}
+			const needle = identifier.trim().toLowerCase();
+			if (needle.length >= 3) {
+				for (const ws of allSessions) {
+					if (!seen.has(ws.workspace) && ws.name.toLowerCase().includes(needle)) {
+						seen.add(ws.workspace);
+						result.push({ id: ws.workspace, name: ws.name, archived: false, parent: undefined });
+					}
+				}
+			}
+			return result;
+		},
+		[sessionsByIssueId, allSessions, allPlaces.kind, archivedPlaces.kind, archivedById],
+	);
+
+	// Persist any auto-discovered session by ID once so renaming it later never breaks the link.
+	const persistedPairs = useRef<Set<string>>(new Set());
+	useEffect(() => {
+		if (work === undefined || allSessions.length === 0 || links.length === 0) return;
+		for (const link of links) {
+			const needle = link.identifier.trim().toLowerCase();
+			if (needle.length < 3) continue;
+			const savedIds = new Set((sessionsByIssueId.get(link.issueId) ?? []).map((s) => s.sessionId));
+			for (const ws of allSessions) {
+				if (savedIds.has(ws.workspace)) continue;
+				if (!ws.name.toLowerCase().includes(needle)) continue;
+				const pairKey = `${link.issueId}:${ws.workspace}`;
+				if (persistedPairs.current.has(pairKey)) continue;
+				persistedPairs.current.add(pairKey);
+				void work
+					.linkSession(
+						{
+							issueId: link.issueId,
+							sessionId: ws.workspace,
+							name: ws.name,
+							workspace: targetWorkspaceId || "global",
+						},
+						BACKGROUND_CONTEXT,
+					)
+					.catch(() => {
+						persistedPairs.current.delete(pairKey);
+					});
+			}
+		}
+	}, [work, allSessions, links, sessionsByIssueId, targetWorkspaceId]);
+
 	const matchWorkspace = useCallback(
 		(folderPath: string, projectName: string): WorkspaceId => {
 			if (availablePlaces.length === 0) return workspace;
@@ -515,7 +670,7 @@ function BoardScreen({
 	};
 
 	const openWorkSession = async (
-		issue: { readonly identifier: string; readonly title: string },
+		issue: { readonly issueId: string; readonly identifier: string; readonly title: string },
 		targetFolder: string,
 		ctx: Parameters<Parameters<typeof action.run>[0]>[0],
 	) => {
@@ -535,6 +690,17 @@ function BoardScreen({
 			},
 			ctx,
 		);
+		if (work !== undefined) {
+			await work.linkSession(
+				{
+					issueId: issue.issueId,
+					sessionId: newSession,
+					name: sessionName,
+					workspace: targetWorkspaceId || "global",
+				},
+				ctx,
+			);
+		}
 		navLinks.open({ kind: "workspace", workspace: newSession });
 		return true;
 	};
@@ -569,12 +735,16 @@ function BoardScreen({
 			} catch {
 				// Clipboard optional.
 			}
-			await openWorkSession(selected, res.folder, ctx);
+			await openWorkSession(
+				{ issueId: selected.id, identifier: selected.identifier, title: selected.title },
+				res.folder,
+				ctx,
+			);
 		});
 	};
 
 	const handleStartSessionOnly = (
-		issue: { readonly identifier: string; readonly title: string },
+		issue: { readonly issueId: string; readonly identifier: string; readonly title: string },
 		targetFolder: string,
 	) => {
 		void action.run(async (ctx) => {
@@ -955,6 +1125,14 @@ function BoardScreen({
 																	{linked !== undefined && (
 																		<span className={styles.linkedBadge}>⎇ {linked.branch}</span>
 																	)}
+																	{(sessionsByIssueId.get(issue.id)?.length ?? 0) > 0 && (
+																		<span className={styles.labelChip}>
+																			{sessionsByIssueId.get(issue.id)?.length}{" "}
+																			{sessionsByIssueId.get(issue.id)?.length === 1
+																				? "session"
+																				: "sessions"}
+																		</span>
+																	)}
 																	{issue.projectName && (
 																		<span className={styles.metaText}>{issue.projectName}</span>
 																	)}
@@ -1000,44 +1178,89 @@ function BoardScreen({
 
 						{links.length > 0 && (
 							<div className={styles.list}>
-								{links.slice(0, 8).map((link) => (
-									<div key={link.issueId} className={styles.row} data-linked-issue={link.identifier}>
-										<div className={styles.rowMain}>
-											<div className={styles.rowTop}>
+								{links.slice(0, 8).map((link) => {
+									const issueSessions = getSessionsForIssue(link.issueId, link.identifier);
+									return (
+										<div key={link.issueId} className={styles.linkedRow} data-linked-issue={link.identifier}>
+											<div className={styles.linkedCardHeader}>
 												<span className={styles.identifier}>{link.identifier}</span>
 												<span className={styles.issueTitle}>{link.title}</span>
 											</div>
-											<div className={styles.rowMeta}>
-												<span className={styles.linkedBadge}>⎇ {link.branch}</span>
-												{link.projectName && <span className={styles.metaText}>{link.projectName}</span>}
-												<span className={styles.metaText}>{link.folder}</span>
+											<div className={styles.linkedCardBody}>
+												<div className={styles.linkedFieldRow}>
+													<span className={styles.linkedFieldLabel}>Branch</span>
+													<span className={styles.linkedBadge} title={link.branch}>
+														⎇ {link.branch}
+													</span>
+												</div>
+												{link.projectName && (
+													<div className={styles.linkedFieldRow}>
+														<span className={styles.linkedFieldLabel}>Project</span>
+														<span className={styles.metaText}>{link.projectName}</span>
+													</div>
+												)}
+												<div className={styles.linkedFieldRow}>
+													<span className={styles.linkedFieldLabel}>Repo</span>
+													<span className={styles.branchCode}>{shortPath(link.folder)}</span>
+												</div>
+												{issueSessions.length > 0 && (
+													<div className={styles.linkedFieldRow}>
+														<span className={styles.linkedFieldLabel}>Sessions</span>
+														<div className={styles.pills}>
+															{issueSessions.map((s) =>
+																s.archived ? (
+																	<ArchivedSessionChip
+																		key={s.id}
+																		id={s.id as WorkspaceId}
+																		name={s.name}
+																		parent={s.parent}
+																	/>
+																) : (
+																	<button
+																		key={s.id}
+																		type="button"
+																		className={styles.sessionChip}
+																		onClick={() =>
+																			navLinks.open({
+																				kind: "workspace",
+																				workspace: s.id as WorkspaceId,
+																			})
+																		}
+																	>
+																		💬 {s.name}
+																	</button>
+																),
+															)}
+														</div>
+													</div>
+												)}
+											</div>
+											<div className={styles.linkedRowActions}>
+												<Button
+													hierarchy="secondary"
+													density="compact"
+													onClick={() => handleStartSessionOnly(link, link.folder)}
+												>
+													{t("startWorkSession")}
+												</Button>
+												{link.url && (
+													<Link href={link.url} target="_blank" rel="noreferrer">
+														Linear ↗
+													</Link>
+												)}
+												{work !== undefined && (
+													<Button
+														hierarchy="tertiary"
+														density="compact"
+														onClick={() => handleUnlink(link.issueId)}
+													>
+														{t("unlink")}
+													</Button>
+												)}
 											</div>
 										</div>
-										<div className={styles.actionsRow}>
-											<Button
-												hierarchy="secondary"
-												density="compact"
-												onClick={() => handleStartSessionOnly(link, link.folder)}
-											>
-												{t("startWorkSession")}
-											</Button>
-											{link.url && (
-												<Link href={link.url} target="_blank" rel="noreferrer">
-													Linear ↗
-												</Link>
-											)}
-											{work !== undefined && (
-												<Button
-													hierarchy="tertiary"
-													density="compact"
-													onClick={() => handleUnlink(link.issueId)}
-												>
-													{t("unlink")}
-												</Button>
-											)}
-										</div>
-									</div>
-								))}
+									);
+								})}
 							</div>
 						)}
 
@@ -1224,7 +1447,12 @@ function BoardScreen({
 									density="compact"
 									onClick={() => {
 										const linked = linksByIssueId.get(selected.id);
-										if (linked !== undefined) handleStartSessionOnly(selected, linked.folder);
+										if (linked !== undefined) {
+											handleStartSessionOnly(
+												{ issueId: selected.id, identifier: selected.identifier, title: selected.title },
+												linked.folder,
+											);
+										}
 									}}
 								>
 									{t("startWorkSession")}
@@ -1233,6 +1461,33 @@ function BoardScreen({
 									<Button hierarchy="tertiary" density="compact" onClick={() => handleUnlink(selected.id)}>
 										{t("unlink")}
 									</Button>
+								)}
+							</div>
+						</div>
+					)}
+
+					{getSessionsForIssue(selected.id, selected.identifier).length > 0 && (
+						<div className={styles.field}>
+							<span className={styles.fieldLabel}>{t("sessionsLabel")}</span>
+							<div className={styles.pills}>
+								{getSessionsForIssue(selected.id, selected.identifier).map((s) =>
+									s.archived ? (
+										<ArchivedSessionChip
+											key={s.id}
+											id={s.id as WorkspaceId}
+											name={s.name}
+											parent={s.parent}
+										/>
+									) : (
+										<button
+											key={s.id}
+											type="button"
+											className={styles.sessionChip}
+											onClick={() => navLinks.open({ kind: "workspace", workspace: s.id as WorkspaceId })}
+										>
+											💬 {s.name}
+										</button>
+									),
 								)}
 							</div>
 						</div>
@@ -1506,6 +1761,12 @@ function BoardScreen({
 											{issue.stateName}
 										</span>
 										{linked !== undefined && <span className={styles.linkedBadge}>⎇ {linked.branch}</span>}
+										{(sessionsByIssueId.get(issue.id)?.length ?? 0) > 0 && (
+											<span className={styles.labelChip}>
+												{sessionsByIssueId.get(issue.id)?.length}{" "}
+												{sessionsByIssueId.get(issue.id)?.length === 1 ? "session" : "sessions"}
+											</span>
+										)}
 										{issue.labels.slice(0, 3).map((label) => (
 											<span key={label} className={styles.labelChip}>
 												{label}
